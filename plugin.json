@@ -1,0 +1,40 @@
+{
+  "manifestVersion": 1,
+  "protocolMajor": 1,
+  "id": "hikoo.echoes-of-ai",
+  "name": "AI的回响 · Echoes of AI",
+  "version": "0.3.23",
+  "kind": "composite",
+  "description": "Session history archive, full-text search, continuation, handoff, and workspace-scoped context reads.",
+  "platforms": [
+    "any"
+  ],
+  "privileges": [
+    "sessions-archive",
+    "harness",
+    "avatar"
+  ],
+  "capabilities": [
+    {
+      "name": "sessions.archive",
+      "version": 1,
+      "methods": [
+        "echoes.list",
+        "echoes.historian.collectSources",
+        "echoes.readMemberContext",
+        "echoes.searchWorkspace"
+      ]
+    }
+  ],
+  "entry": {
+    "module": "./dist/index.js"
+  },
+  "ui": {
+    "entry": "ui/index.html",
+    "title": "AI的回响 · Echoes of AI",
+    "modes": [
+      "embedded",
+      "standalone"
+    ]
+  }
+}

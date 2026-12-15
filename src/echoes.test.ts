@@ -1,0 +1,636 @@
+import { strict as assert } from "node:assert";
+import { EventEmitter, once } from "node:events";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+import {
+  forbidden, HISTORIAN_COMING_SOON_CODE, notFound, unavailable, type HarnessMessage, type HistorianJobSnapshot, type HistorianSource, type KnowledgeEntryDetail,
+  type PluginHostBridge, type RpcCallContext, type SessionRecordSummary,
+} from "@hikoo-core/ai-law-contracts";
+import { createWorkspace, globalKnowledgeDir, normalizeUserTags, patchGlobalHistorianConfig, readUserTagsFile, userTagKey, userTagsPath, writeGroup, writeResource, writeWorkspaceFile } from "@hikoo-core/ai-scroll-spec";
+import { PLUGIN_ID } from "./contract.js";
+import { createEchoesOfAiPlugin, echoesOfAiPlugin } from "./plugin.js";
+import { groupSessionGenerations } from "./session-generations.js";
+import { EchoesStore } from "./store.js";
+import type { EchoCatalogResponse, EchoContinueResponse, EchoHandoffToRelayResponse, EchoHistorianConfigResponse, EchoHistoryResponse, EchoListResponse,
+  EchoSearchResponse, EchoTurnOutcome, EchoSourcesStatusResponse, HandoffPreviewResponse } from "./types.js";
+
+const UI: RpcCallContext = { callerKind: "ui", callerId: PLUGIN_ID };
+const GROUPS: RpcCallContext = { callerKind: "plugin", callerId: "hikoo.as-ai-has-written" };
+const WORKSPACE: SessionRecordSummary = { sourceKind: "workspace", recordId: "r-a", workspaceId: "ws-a", memberId: "dev",
+  targetId: "codex-cli", nativeSessionId: "native-a" };
+const SOLO: SessionRecordSummary = { sourceKind: "standalone", recordId: "r-solo", targetId: "codex-cli", nativeSessionId: "native-solo" };
+const NATIVE: SessionRecordSummary = { sourceKind: "native", targetId: "codex-cli", nativeSessionId: "native-ext", harnessId: "codex", cwd: "relative" };
+const message = (id: string, text: string): HarnessMessage => ({ id, role: "assistant", parts: [{ type: "text", text }] });
+
+type Handler = (method: string, params: Record<string, unknown>) => unknown;
+const enabledPlugin = createEchoesOfAiPlugin({ historianMode: "enabled" });
+
+async function fixture(t: TestContext, records: SessionRecordSummary[], handle?: Handler, relay = false, module = enabledPlugin) {
+  const home = await mkdtemp(join(tmpdir(), "hikoo-echoes-")), dataDir = join(home, "echoes");
+  const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const events = new EventEmitter();
+  const host = {
+    emitEvent: events.emit.bind(events), onEvent: () => () => undefined, listCapabilities: () => [],
+    listCapabilityProviders: () => [{ pluginId: relay ? GROUPS.callerId : "fixture.decoy",
+      capability: { name: "groups", version: 1, methods: ["relay.importHandoff", "historian.jobs.enqueueEchoes"] } }],
+    async callCapability(capability: string, method: string, params: Record<string, unknown> = {}, options?: { pluginId: string }) {
+      if (method === "identities.list") {
+        assert.deepEqual([capability, params, options], ["hikoo.core", { includeDefault: true }, { pluginId: "vortex.core" }]);
+        return { identities: [], issues: [] };
+      }
+      requests.push({ method, params });
+      if (method === "relay.importHandoff" || method === "historian.jobs.enqueueEchoes") {
+        assert.deepEqual([capability, options], ["groups", { pluginId: GROUPS.callerId }]);
+        return method === "relay.importHandoff" ? { threadId: "thread-a" } : { started: true, jobId: "echo-job" };
+      }
+      if (method === "tags.set") {
+        assert.deepEqual([capability, options, params.kind], ["hikoo.core", { pluginId: "vortex.core" }, "session"]);
+        const store = await readUserTagsFile(home), tags = normalizeUserTags(params.tags);
+        store.items[userTagKey("session", params.id)] = tags;
+        await writeFile(userTagsPath(home), JSON.stringify(store));
+        return tags;
+      }
+      assert.equal(capability, "harness.runtime");
+      if (method === "sessions.listRecords") {
+        return { items: records.filter((row) =>
+          (!params.workspaceId || row.workspaceId === params.workspaceId) &&
+          (!params.targetId || row.targetId === params.targetId) &&
+          (params.includeNative !== false || row.sourceKind !== "native"),
+        ), warnings: [] };
+      }
+      if (method === "harness.listAdapters" && !handle) return [];
+      if (handle) return handle(method, params);
+      assert.equal(method, "sessions.history");
+      const row = message("m", "fixture passage " + String(params.recordId ?? params.nativeSessionId));
+      row.parts.push({ type: "tool", name: "Read", input: "fixture-tool-input" });
+      return { messages: [row], truncated: false, source: "offline", nodeId: "local" };
+    },
+  } as unknown as PluginHostBridge;
+  const plugin = await module.activate({
+    pluginId: PLUGIN_ID, homeDir: home, dataDir, configDir: dataDir, cacheDir: dataDir,
+    logger: { debug() {}, info() {}, warn() {}, error() {} }, host,
+  });
+  t.after(async () => { await plugin.dispose?.(); await rm(home, { recursive: true, force: true }); });
+  const call = async <T>(method: string, params: Record<string, unknown> = {}, caller = UI) =>
+    await plugin.methods!["echoes." + method](params, caller) as T;
+  return { home, dataDir, requests, call, events, dispose: () => plugin.dispose?.() };
+}
+
+test("I-5 scoped context and search enforce workspace and caller authority", async (t) => {
+  const other = { ...WORKSPACE, recordId: "r-b", workspaceId: "ws-b", nativeSessionId: "native-b" };
+  const f = await fixture(t, [WORKSPACE, other]);
+  const selector = { workspaceId: "ws-a", memberId: "dev", recordId: "r-a" };
+  const query = { workspaceId: "ws-a", query: "fixture passage" };
+  for (const caller of [{ callerKind: "member", callerId: "member:dev" }, { callerKind: "plugin", callerId: "example.other" }] as const) {
+    await assert.rejects(f.call("readMemberContext", selector, caller), { code: "FORBIDDEN" });
+    await assert.rejects(f.call("searchWorkspace", query, caller), { code: "FORBIDDEN" });
+  }
+  assert.equal(f.requests.length, 0);
+  const records = { method: "sessions.listRecords", params: { workspaceId: "ws-a", includeNative: false } };
+  const history = (params: Record<string, unknown>) => ({ method: "sessions.history", params });
+  assert.equal((await f.call<EchoHistoryResponse>("readMemberContext", selector, GROUPS)).echoKey, "rec:r-a");
+  assert.deepEqual(f.requests.slice(-2), [records, history(selector)]);
+  await assert.rejects(f.call("readMemberContext", { ...selector, recordId: "r-b" }, GROUPS), { code: "NOT_FOUND" });
+  const byNative = { workspaceId: "ws-a", nativeSessionId: WORKSPACE.nativeSessionId, preferOffline: true };
+  assert.equal((await f.call<EchoHistoryResponse>("readMemberContext", byNative, GROUPS)).echoKey, "rec:r-a");
+  assert.deepEqual(f.requests.slice(-2), [records, history({ ...selector, preferOffline: true })]);
+  await assert.rejects(f.call("readMemberContext", { ...byNative, nativeSessionId: other.nativeSessionId }, GROUPS),
+    { code: "NOT_FOUND", details: { code: "RECORD_NOT_FOUND", workspaceId: "ws-a", nativeSessionId: "native-b" } });
+  await f.call("readMemberContext", { workspaceId: "ws-a", memberId: "dev", preferOffline: true }, GROUPS);
+  assert.deepEqual(f.requests.at(-1), history({ workspaceId: "ws-a", memberId: "dev", preferOffline: true }));
+  await f.call("history", { recordId: "r-a", preferOffline: true });
+  assert.deepEqual(f.requests.at(-1), history({ recordId: "r-a", preferOffline: true }));
+  await f.call("index.sync");
+  const { hits } = await f.call<EchoSearchResponse>("searchWorkspace", query, GROUPS);
+  assert.deepEqual(hits.map(({ echoKey }) => echoKey), ["rec:r-a"]);
+});
+
+test("catalog exposes current desktop and TUI capabilities, including launch without resume", async (t) => {
+  let adaptersAvailable = true;
+  const f = await fixture(t, [], (method) => {
+    assert.equal(method, "harness.listAdapters");
+    if (!adaptersAvailable) throw unavailable("Adapter list unavailable.");
+    return [{ targetId: "interactive-cli", capabilities: { openTui: true, tuiResume: false } },
+      { targetId: "desktop", capabilities: { openDesktop: true, openDesktopDirectory: false } }];
+  });
+  const catalog = () => f.call<EchoCatalogResponse>("catalog");
+  const { adapterCapabilities } = await catalog();
+  assert.equal(adapterCapabilities?.["interactive-cli"].openTui, true);
+  assert.equal(adapterCapabilities?.["interactive-cli"].tuiResume, false);
+  assert.equal(adapterCapabilities?.desktop.openDesktop, true);
+  assert.equal(adapterCapabilities?.desktop.openDesktopDirectory, false);
+  adaptersAvailable = false;
+  assert.deepEqual((await catalog()).adapterCapabilities, {});
+});
+
+test("I-1/I-2 persist compatible sources, index content and open history outside the current list", async (t) => {
+  const f = await fixture(t, [WORKSPACE, SOLO, NATIVE]);
+  assert.equal((await f.call<EchoCatalogResponse>("catalog")).relayAvailable, false);
+  await assert.rejects(f.call("historian.enqueue", { echoKeys: ["rec:r-a"] }), { code: "FAILED_PRECONDITION", details: { code: "HISTORIAN_CENTER_UNAVAILABLE" } });
+  assert.match((await f.call<HandoffPreviewResponse>("handoff.preview", { echoKey: "rec:r-a", includeTools: true })).prompt, /\[工具\] Read/);
+  await assert.rejects(f.call("handoff.toRelay", { echoKey: "rec:r-a", workspaceId: "ws-a" }), { code: "NOT_SUPPORTED", details: { code: "RELAY_NOT_AVAILABLE" } });
+  await mkdir(f.dataDir, { recursive: true });
+  const file = join(f.dataDir, "sources.json");
+  await writeFile(file, JSON.stringify({
+    specVersion: "1.4", includeNative: false, includeStandalone: true, disabledWorkspaces: [], disabledTargets: [], future: true,
+  }));
+  const list = () => f.call<EchoListResponse>("list");
+  assert.deepEqual((await list()).items.map(({ sourceKind }) => sourceKind).sort(), ["standalone", "workspace"]);
+  const sources = await f.call<Record<string, unknown>>("sources.set", { includeNative: true });
+  const saved = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual([saved.specVersion, saved.future, sources.future], ["1.4", true, undefined]);
+  assert.deepEqual((await list()).items.map(({ sourceKind }) => sourceKind).sort(), ["native", "standalone", "workspace"]);
+  assert.equal((await f.call<{ synced: number }>("index.sync")).synced, 3);
+  assert.doesNotMatch(await readFile(join(f.dataDir, "index.json"), "utf8"), /fixture-tool-input/);
+  const { hits: [hit] } = await f.call<EchoSearchResponse>("search", { query: "fixture passage native-ext" });
+  assert.equal(hit?.echoKey, "nat:codex-cli:native-ext");
+  await f.call("history", { echoKey: hit.echoKey });
+  assert.deepEqual(f.requests.at(-1)?.params, { targetId: "codex-cli", nativeSessionId: "native-ext", harnessId: "codex" });
+  await f.call("history", { targetId: "codex-cli", nativeSessionId: "native-ext", cwd: "relative" });
+  assert.deepEqual(f.requests.at(-1)?.params, { targetId: "codex-cli", nativeSessionId: "native-ext" });
+
+  await f.call("history", { echoKey: "rec:r-off-page", beforeId: "cursor" });
+  assert.deepEqual(f.requests.at(-1), { method: "sessions.history", params: { recordId: "r-off-page", beforeId: "cursor" } });
+  const direct = await f.call<EchoHistoryResponse>("history", { echoKey: "nat:codex-cli:external-off-page" });
+  assert.equal(direct.echoKey, "nat:codex-cli:external-off-page");
+  assert.deepEqual(f.requests.slice(-2), [
+    { method: "sessions.listRecords", params: { targetId: "codex-cli", includeNative: true, limit: 200 } },
+    { method: "sessions.history", params: { targetId: "codex-cli", nativeSessionId: "external-off-page" } },
+  ]);
+  await assert.rejects(f.call("history", { echoKey: "nat:codex-cli:../secret" }), /Invalid nativeSessionId/);
+  await f.call("sources.set", { disabledTargets: ["codex-cli"] });
+  assert.deepEqual((await list()).items.map(({ sourceKind }) => sourceKind).sort(), ["standalone", "workspace"]);
+});
+
+test("I-3/I-4 report continuity boundaries, bound the preview and drain opened handles", async (t) => {
+  let resumeError: Error | undefined;
+  let closeFails = false;
+  let releaseTurn!: () => void;
+  const pendingTurn = new Promise<void>(resolve => { releaseTurn = resolve; });
+  const live = new Set<string>();
+  const messages = Array.from({ length: 14 }, (_, i) => message("m" + i, "part-" + i + " " + "x".repeat(2200)));
+  const f = await fixture(t, [WORKSPACE, SOLO], async (method, params) => {
+    switch (method) {
+      case "sessions.history": return { messages, truncated: false, source: "offline", nodeId: "local" };
+      case "sessions.resume":
+      case "sessions.open": {
+        if (method === "sessions.resume" && resumeError) throw resumeError;
+        const id = method === "sessions.resume" ? "resumed" : "handoff";
+        live.add(id);
+        return { id, recordId: "r-solo", nativeSessionId: "native-solo", targetId: "codex-cli" };
+      }
+      case "harness.send":
+        assert.ok(live.has(String(params.sessionId)));
+        await pendingTurn;
+        return { accepted: true, complete: true, text: "reply" };
+      case "harness.closeSession":
+        if (closeFails) throw unavailable("fixture close failure");
+        assert.ok(live.delete(String(params.sessionId)));
+        return {};
+      default: assert.fail(method);
+    }
+  }, true);
+  await assert.rejects(f.call("continue", { echoKey: "rec:r-a" }), {
+    code: "FAILED_PRECONDITION", details: { code: "MEMBER_SESSION_HANDOFF_REQUIRED", workspaceId: "ws-a", memberId: "dev" },
+  });
+  for (const error of [forbidden("different owner"), notFound("hidden by scope")]) {
+    resumeError = error;
+    await assert.rejects(f.call("continue", { echoKey: "rec:r-solo" }), {
+      code: "FAILED_PRECONDITION", details: { code: "SESSION_OWNER_HANDOFF_REQUIRED", recordId: "r-solo" },
+    });
+  }
+  resumeError = undefined;
+  const completion = () => once(f.events, PLUGIN_ID + ".changed");
+  const continued = completion();
+  const resumed = await f.call<EchoContinueResponse>("continue", { echoKey: "rec:r-solo", prompt: "resume" });
+  assert.deepEqual([resumed.mode, resumed.started, resumed.accepted, resumed.complete, resumed.closed], ["resumed", true, true, false, false]);
+  releaseTurn();
+  assert.deepEqual((await continued)[0], { sessionChanged: true, sessionId: "resumed", recordId: SOLO.recordId, completed: true });
+  assert.equal(live.size, 0);
+  const preview = await f.call<HandoffPreviewResponse>("handoff.preview", { echoKey: "rec:r-solo" });
+  assert.equal(preview.truncated, true);
+  assert.ok(preview.prompt.includes("part-13 ") && !preview.prompt.includes("part-0 "));
+  assert.ok(preview.messageCount > 0 && preview.messageCount < messages.length);
+  assert.equal((await f.call<EchoCatalogResponse>("catalog")).relayAvailable, true);
+  const imported = await f.call<EchoHandoffToRelayResponse>("handoff.toRelay", { echoKey: preview.echoKey, workspaceId: "ws-a", harness: "codex" });
+  assert.deepEqual(imported, { workspaceId: "ws-a", threadId: "thread-a", messageCount: preview.messageCount, truncated: true });
+  assert.deepEqual(f.requests.at(-1)?.params, { workspaceId: "ws-a", title: undefined, identityRef: { harness: "codex" },
+    seedText: preview.prompt, sourceEchoKey: preview.echoKey });
+  closeFails = true;
+  const handedOff = completion();
+  const dispatched = await f.call<EchoTurnOutcome>("handoff.execute", { cwd: f.home, harness: "codex", prompt: preview.prompt });
+  assert.deepEqual([dispatched.started, dispatched.accepted, dispatched.complete, dispatched.closed], [true, true, false, false]);
+  const completedEvent = (await handedOff)[0];
+  assert.equal(completedEvent.error, undefined);
+  assert.equal(completedEvent.sendError, undefined);
+  assert.ok(typeof completedEvent.closeWarning === "string" && completedEvent.closeWarning.includes("无需重发"));
+  closeFails = false;
+  await f.dispose();
+  assert.equal(live.size, 0);
+});
+
+test("source status, scoped indexing, tag filters and cache clearing", async (t) => {
+  const records = [WORKSPACE, { ...SOLO, sourceKind: "relay" as const, relayThreadId: "thread-a", targetId: "opencode-cli" }, NATIVE];
+  const f = await fixture(t, records);
+  const status = () => f.call<EchoSourcesStatusResponse>("sources.status");
+  await writeResource(f.home, "workspace", "ws-a", { specVersion: "1", name: "Lab", rootPath: f.home });
+  await writeResource(f.home, "harness", "codex", {
+    specVersion: "1", id: "codex", name: "Codex", targetId: "codex-cli", entryPath: join(f.home, "codex"),
+  });
+  await f.call("index.sync");
+  const requestCount = f.requests.length;
+  const state = await status();
+  assert.equal(f.requests.length, requestCount);
+  assert.equal(state.workspaces[0]?.indexedCount, 1);
+  assert.deepEqual(state.targets.map(({ harnessNames, indexedCount }) => ({ harnessNames, indexedCount })), [
+    { harnessNames: ["Codex"], indexedCount: 1 },
+  ]);
+  assert.equal(state.standalone.indexedCount, 1);
+  assert.equal((await f.call<{ synced: number }>("index.sync", { targetId: "codex-cli", sourceKind: "native", force: true })).synced, 1);
+  assert.equal((await status()).index.totalEntries, 3);
+  await writeFile(userTagsPath(f.home), JSON.stringify({ specVersion: "1", migratedLegacy: true, items: { "session:rec:r-a": ["private"] } }));
+  assert.deepEqual((await f.call<EchoHistoryResponse>("history", { recordId: "r-a" })).meta?.tags, ["private"]);
+  await f.call("meta.update", { echoKey: "rec:r-a", tags: ["research"] });
+  await f.call("meta.update", { echoKey: "rec:r-solo", tags: ["release"] });
+  const list = await f.call<EchoListResponse>("list", { tags: ["research"] });
+  assert.deepEqual(list.items.map(({ snippet }) => snippet), ["fixture passage r-a"]);
+  assert.deepEqual(list.tags, ["release", "research"]);
+  records.length = 0;
+  const search = (tag?: string, sourceKind?: "relay") =>
+    f.call<EchoSearchResponse>("search", { query: "fixture passage", tags: ["research", "release"], tag, sourceKind });
+  assert.deepEqual((await search()).hits.map(({ echoKey }) => echoKey).sort(), ["rec:r-a", "rec:r-solo"]);
+  assert.deepEqual((await search("release", "relay")).hits.map(({ echoKey, sourceKind }) => [echoKey, sourceKind]), [["rec:r-solo", "relay"]]);
+  await f.call("meta.update", { echoKey: "rec:r-a", tags: [] });
+  assert.deepEqual((await f.call<EchoHistoryResponse>("history", { recordId: "r-a" })).meta?.tags, []);
+  await assert.rejects(f.call("index.clear", { targetID: "codex-cli" }), { code: "INVALID_ARGUMENT" });
+  assert.deepEqual(await f.call("index.clear", { targetId: "codex-cli", sourceKind: "native" }), { cleared: 1, remaining: 2 });
+  assert.deepEqual(await f.call("index.clear"), { cleared: 2, remaining: 0 });
+});
+
+test("notes and native migration preserve open document extensions", async (t) => {
+  const f = await fixture(t, [WORKSPACE]);
+  const metaFile = join(f.dataDir, "meta.json"), tagsFile = userTagsPath(f.home);
+  const from = "nat:codex-cli:native-a", to = "rec:r-a", other = "rec:other";
+  const sourceTagKey = userTagKey("session", from), targetTagKey = userTagKey("session", to);
+  const sourceTag = "external-tag-".repeat(4), extension = { createdBy: "third-party" };
+  await mkdir(f.dataDir, { recursive: true });
+  await writeFile(metaFile, JSON.stringify({ specVersion: "1.2", future: extension, entries: {
+    [from]: { "x-source": extension, shared: "source" },
+    [to]: { "x-target": true, shared: "target" },
+    [other]: { note: "Untouched", "x-other": true },
+  } }));
+  await writeFile(tagsFile, JSON.stringify({ specVersion: "1", future: extension, items: { [sourceTagKey]: [sourceTag] } }));
+  await f.call("meta.update", { echoKey: to, note: " New note " });
+  assert.equal((await f.call<EchoHistoryResponse>("history", { recordId: "r-a" })).meta?.note, "New note");
+  const store = new EchoesStore(f.home, async () => assert.fail("Oversize tags cannot use tags.set"));
+  await store.migrateNativeEntry(from, to);
+  const migrated = JSON.parse(await readFile(metaFile, "utf8"));
+  const tags = JSON.parse(await readFile(tagsFile, "utf8"));
+  assert.deepEqual([migrated.entries[to].note, migrated.entries[to]["x-source"], migrated.entries[to].shared,
+    tags.items[targetTagKey], tags.items[sourceTagKey], tags.future], ["New note", extension, "target", [sourceTag], undefined, extension]);
+  await f.call("meta.update", { echoKey: to, note: " " });
+  await f.call("meta.update", { echoKey: "rec:plain", note: "Temporary" });
+  await f.call("meta.update", { echoKey: "rec:plain", note: "" });
+  const { entries, future } = JSON.parse(await readFile(metaFile, "utf8"));
+  assert.deepEqual([entries[to].note, entries[to]["x-source"], entries[to]["x-target"], entries[from], entries["rec:plain"], entries[other], future],
+    [undefined, extension, true, undefined, undefined, { note: "Untouched", "x-other": true }, extension]);
+});
+
+test("historian previews selected offline sessions and only explicit knowledge saves write Markdown", async (t) => {
+  const f = await fixture(t, [WORKSPACE, SOLO], (method, params) => {
+    if (method === "sessions.history") return { messages: [message("m", "Body " + params.recordId)], source: "offline" };
+    if (method === "sessions.open") { assert.deepEqual([params.omitTools, params.harness], [true, "codex"]); return { id: "scribe-session" }; }
+    if (method === "harness.send") return { accepted: true, complete: true, text: "# Session draft" };
+    assert.equal(method, "harness.closeSession");
+    return {};
+  }, true);
+  await writeResource(f.home, "harness", "codex", { specVersion: "1", id: "codex", targetId: "codex-cli", entryPath: process.execPath });
+  for (const method of ["historian.distill", "historian.jobGet", "historian.jobCancel", "knowledge.list", "knowledge.read", "knowledge.save",
+    "historian.configGet", "historian.setDefaultIdentity", "historian.enqueue"])
+    await assert.rejects(f.call(method, {}, GROUPS), { code: "FORBIDDEN" });
+  const defaults = { enabled: true, promptOnClose: false, autoIntervalMinutes: 77, defaultInstruction: "Keep decisions", repoDocsRelPath: "docs/decisions" };
+  await patchGlobalHistorianConfig(f.home, defaults);
+  await f.call("historian.setDefaultIdentity", { harnessId: "codex" });
+  const state = await f.call<EchoHistorianConfigResponse>("historian.configGet");
+  assert.deepEqual([state.historianCenterAvailable, state.global], [true, { specVersion: "1", ...defaults, harnessId: "codex" }]);
+  const ready = new Promise<HistorianJobSnapshot>(resolve => f.events.on(PLUGIN_ID + ".changed", ({ distillJob }) => {
+    if (distillJob?.state === "ready") resolve(distillJob);
+  }));
+  const input = { echoKeys: ["rec:r-a", "rec:r-solo"], harnessId: "codex", instruction: "User's instructions" };
+  await assert.rejects(f.call("historian.distill", { ...input, identityId: "scribe" }), { code: "INVALID_ARGUMENT" });
+  const start = await f.call<{ started: boolean; jobId: string }>("historian.distill", input);
+  assert.ok(start.started && (await f.call<HistorianJobSnapshot>("historian.jobGet", { jobId: start.jobId })).state === "running");
+  const histories = f.requests.filter(request => request.method === "sessions.history").map(request => request.params);
+  assert.deepEqual(histories.map(p => [p.recordId, p.preferOffline]).sort(), [["r-a", true], ["r-solo", true]]);
+  const [status, unsaved] = await Promise.all([ready, f.call("knowledge.list")]);
+  assert.deepEqual([status.jobId, status.draft, unsaved], [start.jobId, undefined, { entries: [] }]);
+  const { draft } = await f.call<HistorianJobSnapshot>("historian.jobGet", { jobId: status.jobId });
+  const note = { tier: "global", relativePath: "draft.md" };
+  await f.call("knowledge.save", { ...note, content: draft!.markdown, mode: "create" });
+  await f.call("knowledge.save", { ...note, content: "Appendix", mode: "append" });
+  const stored = await f.call<KnowledgeEntryDetail>("knowledge.read", note);
+  assert.equal(stored.frontmatter?.source, "echoes");
+  assert.match(stored.content, /Appendix/);
+  const cancelled = await f.call<{ jobId: string }>("historian.distill", input);
+  assert.equal((await f.call<HistorianJobSnapshot>("historian.jobCancel", { jobId: cancelled.jobId })).state, "cancelled");
+  const started = await f.call("historian.enqueue", { echoKeys: ["rec:r-solo"] });
+  const params = f.requests.at(-1)!.params as { targetTier: string; sources: HistorianSource[] };
+  assert.deepEqual([started, params.targetTier, params.sources[0]?.content], [{ started: true, jobId: "echo-job" }, "global", "assistant：\nBody r-solo"]);
+});
+
+test("default historian mode blocks Echoes distillation, enqueue and writes before source collection", async t => {
+  const f = await fixture(t, [SOLO], undefined, true, echoesOfAiPlugin);
+  const dir = globalKnowledgeDir(f.home), file = join(dir, "existing.md"), note = Buffer.from("# Keep this note\n");
+  await mkdir(dir, { recursive: true });
+  await writeFile(file, note);
+  await writeResource(f.home, "harness", "codex", { specVersion: "1", id: "codex", targetId: "codex-cli", entryPath: process.execPath });
+  await patchGlobalHistorianConfig(f.home, { harnessId: "codex", enabled: true, autoIntervalMinutes: 7 });
+  const selection = { echoKeys: ["rec:r-solo"], harnessId: "codex" };
+  const input = { ...selection, instruction: "Keep decisions" };
+  const unavailable = { code: "FAILED_PRECONDITION", details: { code: HISTORIAN_COMING_SOON_CODE } };
+  await assert.rejects(f.call("historian.distill", input, GROUPS), { code: "FORBIDDEN" });
+  for (const [method, params] of [
+    ["historian.distill", input],
+    ["historian.enqueue", selection],
+    ["historian.jobCancel", { jobId: "old-job" }],
+    ["historian.setDefaultIdentity", {}],
+    ["knowledge.save", { tier: "global", relativePath: "existing.md", content: "# Overwrite", mode: "overwrite" }],
+  ] as const) await assert.rejects(f.call(method, params), unavailable);
+  assert.deepEqual(f.requests, []);
+  assert.deepEqual(await readFile(file), note);
+  assert.equal((await f.call<EchoHistoryResponse>("history", { recordId: "r-solo" })).echoKey, "rec:r-solo");
+});
+
+test("Written can filter historian candidates and collect offline text for distinct session locators", async t => {
+  const f = await fixture(t, [{ ...WORKSPACE, title: "Release decisions" }, NATIVE], (method, params) => {
+    assert.equal(method, "sessions.history");
+    if (params.nativeSessionId) return { messages: [message("native", "Native context")], truncated: false };
+    if (params.beforeId) return { messages: [message("earlier", "Earlier context")], truncated: false };
+    return { messages: [message("later", "Later context")], truncated: true, oldestId: "later" };
+  });
+  const filters = { query: "decisions", sourceKind: "workspace", workspaceId: "ws-a", targetId: "codex-cli" };
+  const record = { echoKey: "rec:r-a", recordId: WORKSPACE.recordId, workspaceId: WORKSPACE.workspaceId, memberId: WORKSPACE.memberId };
+  const native = { echoKey: "nat:codex-cli:native-ext", nativeSessionId: NATIVE.nativeSessionId, targetId: NATIVE.targetId };
+  const selection = { sources: [record, native, record] };
+  for (const caller of [{ callerKind: "member", callerId: "member:dev" }, { callerKind: "plugin", callerId: "example.other" }] as const) {
+    await assert.rejects(f.call("list", filters, caller), { code: "FORBIDDEN" });
+    await assert.rejects(f.call("historian.collectSources", selection, caller), { code: "FORBIDDEN" });
+  }
+  await assert.rejects(f.call("historian.collectSources", selection), { code: "FORBIDDEN" });
+  assert.equal(f.requests.length, 0);
+
+  const { items } = await f.call<EchoListResponse>("list", filters, GROUPS);
+  assert.deepEqual(items.map(item => item.echoKey), [record.echoKey]);
+  assert.ok(f.requests.every(request => request.method !== "sessions.history"));
+  await assert.rejects(f.call("historian.collectSources", { sources: [] }, GROUPS), { code: "INVALID_ARGUMENT" });
+  const sources = await f.call<HistorianSource[]>("historian.collectSources", selection, GROUPS);
+  assert.deepEqual(sources.map(source => source.id), [record.echoKey, native.echoKey]);
+  assert.match(sources[0].content, /Earlier context[\s\S]*Later context/u);
+  assert.match(sources[1].content, /Native context/u);
+  const reads = f.requests.filter(request => request.method === "sessions.history");
+  assert.equal(reads.length, 3);
+  assert.ok(reads.every(request => request.params.preferOffline === true));
+});
+
+test("catalog exposes workspace userTags, archived state, and group metadata", async (t) => {
+  const f = await fixture(t, []);
+  const activeRoot = join(f.home, "ws-active");
+  const legacyRoot = join(f.home, "ws-legacy");
+  await mkdir(activeRoot, { recursive: true });
+  await mkdir(legacyRoot, { recursive: true });
+  await createWorkspace(f.home, { id: "ws-active", name: "Active Studio", rootPath: activeRoot, repos: [] });
+  await createWorkspace(f.home, { id: "ws-legacy", name: "Legacy Group", rootPath: legacyRoot, repos: [] });
+  await writeGroup(legacyRoot, {
+    specVersion: "1",
+    name: "Legacy Team",
+    leadMemberId: "lead",
+    rules: "",
+    lifecycle: "completed",
+    members: [{ id: "lead", name: "Lead", role: "", harness: "codex" }],
+  });
+  const tagStore = await readUserTagsFile(f.home);
+  tagStore.items[userTagKey("workspace", "ws-active")] = ["核心", "前端"];
+  await writeFile(userTagsPath(f.home), JSON.stringify(tagStore));
+
+  const cat1 = await f.call<EchoCatalogResponse>("catalog");
+  const activeWs = cat1.workspaces.find((w) => w.id === "ws-active");
+  const legacyWs = cat1.workspaces.find((w) => w.id === "ws-legacy");
+  assert.deepEqual(activeWs?.userTags, ["核心", "前端"]);
+  assert.equal(activeWs?.archived, false);
+  assert.equal(activeWs?.hasGroup, false);
+  assert.equal(legacyWs?.archived, true);
+  assert.equal(legacyWs?.hasGroup, true);
+  assert.equal(legacyWs?.groupName, "Legacy Team");
+  assert.equal(legacyWs?.groupLifecycle, "completed");
+
+  // Explicit workspace.archived = false overrides legacy completed inference
+  await writeWorkspaceFile(legacyRoot, { specVersion: "1", id: "ws-legacy", name: "Legacy Group", repos: [], archived: false });
+  const cat2 = await f.call<EchoCatalogResponse>("catalog");
+  assert.equal(cat2.workspaces.find((w) => w.id === "ws-legacy")?.archived, false);
+});
+
+test("R2 list keeps full generation chains when filtering by tag or older targetId, and search ranks by relevance and retains recordId evidence", async (t) => {
+  const gen1: SessionRecordSummary & { predecessorRecordId?: string } = {
+    sourceKind: "workspace",
+    recordId: "chain-g1",
+    workspaceId: "ws-rot",
+    memberId: "lead",
+    targetId: "codex-cli",
+    nativeSessionId: "nat-g1",
+    title: "KeywordMatch Early Title",
+    createdAt: "2026-12-11T01:00:00.000Z",
+    updatedAt: "2026-12-11T01:30:00.000Z",
+  };
+  const gen2: SessionRecordSummary & { predecessorRecordId?: string } = {
+    sourceKind: "workspace",
+    recordId: "chain-g2",
+    predecessorRecordId: "chain-g1",
+    workspaceId: "ws-rot",
+    memberId: "lead",
+    targetId: "claude-code",
+    nativeSessionId: "nat-g2",
+    title: "Middle Generation",
+    createdAt: "2026-12-11T02:00:00.000Z",
+    updatedAt: "2026-12-11T02:30:00.000Z",
+  };
+  const gen3: SessionRecordSummary & { predecessorRecordId?: string } = {
+    sourceKind: "workspace",
+    recordId: "chain-g3",
+    predecessorRecordId: "chain-g2",
+    workspaceId: "ws-rot",
+    memberId: "lead",
+    targetId: "antigravity-desktop",
+    nativeSessionId: "nat-g3",
+    title: "Latest Generation",
+    createdAt: "2026-12-11T03:00:00.000Z",
+    updatedAt: "2026-12-11T03:30:00.000Z",
+  };
+  const soloGen1: SessionRecordSummary & { predecessorRecordId?: string } = {
+    sourceKind: "standalone",
+    recordId: "solo-prev",
+    targetId: "codex-cli",
+    nativeSessionId: "nat-solo-prev",
+    title: "Solo Cached Predecessor",
+    createdAt: "2026-12-11T01:00:00.000Z",
+    updatedAt: "2026-12-11T01:10:00.000Z",
+  };
+  const soloGen2: SessionRecordSummary & { predecessorRecordId?: string } = {
+    sourceKind: "standalone",
+    recordId: "solo-curr",
+    predecessorRecordId: "solo-prev",
+    targetId: "claude-code",
+    nativeSessionId: "nat-solo-curr",
+    title: "Solo Live Current",
+    createdAt: "2026-12-11T04:00:00.000Z",
+    updatedAt: "2026-12-11T04:10:00.000Z",
+  };
+
+  const liveRecords: Array<SessionRecordSummary & { predecessorRecordId?: string }> = [
+    gen1, gen2, gen3, soloGen1, soloGen2,
+  ];
+  const f = await fixture(t, liveRecords, (method, params) => {
+    if (method === "sessions.history") {
+      const rid = String(params.recordId ?? "");
+      if (rid === "chain-g3") {
+        return { messages: [message("m3", "body mentions KeywordMatch later")], truncated: false, source: "offline", nodeId: "local" };
+      }
+      return { messages: [message("m", "regular content " + rid)], truncated: false, source: "offline", nodeId: "local" };
+    }
+    if (method === "harness.listAdapters") return [];
+    assert.fail(method);
+  });
+
+  await f.call("meta.update", { echoKey: "rec:chain-g1", tags: ["only-on-gen1"] });
+  await f.call("meta.update", { echoKey: "rec:chain-g3", tags: ["only-on-gen3"] });
+
+  // Filtering by tag that exists only on Gen 1 keeps ALL 3 generations intact
+  const byTag = await f.call<EchoListResponse>("list", { tags: ["only-on-gen1"] });
+  assert.deepEqual(byTag.items.map((i) => i.echoKey).sort(), ["rec:chain-g1", "rec:chain-g2", "rec:chain-g3"]);
+
+  // Filtering by older targetId (codex-cli on Gen 1) keeps ALL 3 generations (and both solo gens) intact
+  const byTarget = await f.call<EchoListResponse>("list", { targetId: "codex-cli" });
+  assert.deepEqual(
+    byTarget.items.map((i) => i.echoKey).sort(),
+    ["rec:chain-g1", "rec:chain-g2", "rec:chain-g3", "rec:solo-curr", "rec:solo-prev"],
+  );
+
+  // Sync index then search: Gen 1 title hit MUST beat newer Gen 3 content hit and dedupe to 1 best hit per chain
+  await f.call("index.sync");
+  const ranked = await f.call<EchoSearchResponse>("search", { query: "KeywordMatch" });
+  assert.equal(ranked.hits.length, 1);
+  assert.equal(ranked.hits[0]?.echoKey, "rec:chain-g1");
+  assert.equal(ranked.hits[0]?.matchField, "title");
+
+  // Search with tag that exists only on Gen 1 still finds keyword in Gen 3 of the same chain
+  const crossGenTagSearch = await f.call<EchoSearchResponse>("search", {
+    query: "Latest Generation",
+    tags: ["only-on-gen1"],
+  });
+  assert.deepEqual(crossGenTagSearch.hits.map((h) => h.echoKey), ["rec:chain-g3"]);
+
+  // Drop soloGen1 from live list so it is cache-only; search hit still exposes recordId for chain linking
+  liveRecords.splice(liveRecords.indexOf(soloGen1), 1);
+  const cachedSearch = await f.call<EchoSearchResponse>("search", { query: "Solo Cached Predecessor" });
+  assert.equal(cachedSearch.hits.length, 1);
+  assert.equal(cachedSearch.hits[0]?.echoKey, "rec:solo-prev");
+  assert.equal(cachedSearch.hits[0]?.recordId, "solo-prev");
+  assert.equal(cachedSearch.hits[0]?.createdAt, "2026-12-11T01:00:00.000Z");
+});
+
+test("R2 search filters complete groups and dedupes before limit; syncIndex enforces strict single-record targetId scope", async (t) => {
+  const manyRecords: Array<SessionRecordSummary & { predecessorRecordId?: string }> = [];
+  for (let i = 0; i < 105; i += 1) {
+    manyRecords.push({
+      sourceKind: "workspace",
+      recordId: `other-${i}`,
+      workspaceId: "ws-many",
+      memberId: `seat-other-${i}`,
+      targetId: "engine-other",
+      nativeSessionId: `nat-other-${i}`,
+      title: `Needle Recent Other #${i}`,
+      createdAt: "2026-12-11T05:00:00.000Z",
+      updatedAt: `2026-12-11T06:${String(Math.floor(i / 60)).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}.000Z`,
+    });
+  }
+  const olderTarget: SessionRecordSummary = {
+    sourceKind: "workspace",
+    recordId: "target-old",
+    workspaceId: "ws-many",
+    memberId: "seat-shared",
+    targetId: "engine-target",
+    nativeSessionId: "nat-target-old",
+    title: "Needle Older Target",
+    createdAt: "2026-12-11T01:00:00.000Z",
+    updatedAt: "2026-12-11T01:00:00.000Z",
+  };
+  const newerSiblingOtherEngine: SessionRecordSummary & { predecessorRecordId?: string } = {
+    sourceKind: "workspace",
+    recordId: "sibling-new",
+    predecessorRecordId: "target-old",
+    workspaceId: "ws-many",
+    memberId: "seat-shared",
+    targetId: "engine-b",
+    nativeSessionId: "nat-sibling-new",
+    title: "Unrelated Latest Title",
+    createdAt: "2026-12-11T09:00:00.000Z",
+    updatedAt: "2026-12-11T09:00:00.000Z",
+  };
+  manyRecords.push(olderTarget, newerSiblingOtherEngine);
+
+  const historyCalls: string[] = [];
+  const f = await fixture(t, manyRecords, (method, params) => {
+    if (method === "sessions.history") {
+      const rid = String(params.recordId ?? "");
+      historyCalls.push(rid);
+      return { messages: [message("m", "indexed " + rid)], truncated: false, source: "offline", nodeId: "local" };
+    }
+    if (method === "harness.listAdapters") return [];
+    assert.fail(method);
+  });
+
+  // Search with targetId="engine-target" MUST NOT be crowded out by 105 newer engine-other hits before limit
+  const scopedSearch = await f.call<EchoSearchResponse>("search", {
+    query: "Needle",
+    workspaceId: "ws-many",
+    targetId: "engine-target",
+    limit: 50,
+  });
+  assert.deepEqual(scopedSearch.hits.map((h) => h.echoKey), ["rec:target-old"]);
+
+  // syncIndex with targetId="engine-target" & limit=1 MUST ONLY read/index target-old, NEVER sibling-new (engine-b)
+  const syncRes = await f.call<{ synced: number }>("index.sync", {
+    targetId: "engine-target",
+    limit: 1,
+  });
+  assert.equal(syncRes.synced, 1);
+  assert.deepEqual(historyCalls, ["target-old"]);
+
+  // Move olderTarget (engine-target) to cache-only while sibling-new (engine-b) stays live with matching title:
+  // search with targetId="engine-target" returns best hit sibling-new AND includes cachedGenerations=[olderTarget]
+  // so UI rebuilds the complete 2-gen group and passes engine-target filter while keeping sibling-new as open target!
+  newerSiblingOtherEngine.title = "Needle Latest Sibling";
+  manyRecords.splice(manyRecords.indexOf(olderTarget), 1);
+  const mixedSearch = await f.call<EchoSearchResponse>("search", {
+    query: "Needle",
+    workspaceId: "ws-many",
+    targetId: "engine-target",
+    limit: 50,
+  });
+  assert.equal(mixedSearch.hits.length, 1);
+  const best = mixedSearch.hits[0]!;
+  assert.equal(best.echoKey, "rec:sibling-new");
+  assert.equal(best.cachedGenerations?.length, 1);
+  assert.equal(best.cachedGenerations?.[0]?.echoKey, "rec:target-old");
+  assert.equal(best.cachedGenerations?.[0]?.targetId, "engine-target");
+  assert.equal("text" in (best.cachedGenerations?.[0] as unknown as Record<string, unknown>), false);
+
+  // Verify UI group reconstruction with live items + hit.cachedGenerations retains the 2-gen group & targetId match
+  const liveList = await f.call<EchoListResponse>("list");
+  const rebuiltPool = [...liveList.items, ...(best.cachedGenerations ?? [])];
+  const rebuiltGroups = groupSessionGenerations(rebuiltPool, (item) => item.echoKey);
+  const seatGroup = rebuiltGroups.find((g) => g.generations.some((gen) => gen.echoKey === "rec:sibling-new"));
+  assert.equal(seatGroup?.generations.length, 2);
+  assert.equal(seatGroup?.generations.some((gen) => gen.targetId === "engine-target"), true);
+});

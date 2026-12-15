@@ -1,0 +1,472 @@
+import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { tr } from "@hikoo-core/ai-weaver-ui";
+import {
+  ActionMenu,
+  Button,
+  CardSaveBar,
+  ConfigSectionCard,
+  ConfigSubTabPanel,
+  ConfigSubTabs,
+  DetailBar,
+  EmptyState,
+  Notice,
+  PropList,
+  SaveBoundaryPill,
+  SessionTranscriptView,
+  StatusBadge,
+  TranscriptLayoutToggle,
+  UserTagEditor,
+  useSectionCardState,
+  useUiLocale,
+} from "@hikoo-core/ai-weaver-ui/react";
+import { resolveAssistantRoleLabel } from "../../../src/session-display.js";
+import {
+  errorText,
+  resolveEchoTuiResumeState,
+  shortTime,
+  sourceLabel,
+  type EchoCatalogResponse,
+  type EchoHistoryResponse,
+  type EchoSessionItem,
+  type NoticeMessage,
+} from "../echoes-types.js";
+import { t } from "../i18n.js";
+
+export type SessionDetailSubTab = "transcript" | "meta";
+
+export interface SessionDetailPaneProps {
+  item: EchoSessionItem;
+  catalog: EchoCatalogResponse;
+  cacheOnly?: boolean;
+  cachedSnippet?: string;
+  allTags: readonly string[];
+  history: EchoHistoryResponse | null;
+  historyLoading: boolean;
+  loadingMore: boolean;
+  historyError: string | null;
+  notice: NoticeMessage | null;
+  fullWidth?: boolean;
+  onToggleFullWidth?: () => void;
+  generationBar?: ReactNode;
+  resetToTranscriptSeq?: number;
+  onBack?: () => void;
+  onRefresh: () => void;
+  onLoadMore: () => void;
+  onSaveMeta: (patch: { tags?: string[]; note?: string }) => Promise<void>;
+  onContinue: () => void;
+  onResumeCli?: () => void;
+  onOpenHandoff: () => void;
+  onOpenRelay?: () => void;
+  onDistill?: () => void;
+  onNoteDirtyChange?: (dirty: boolean) => void;
+}
+
+export const SessionDetailPane = memo(function SessionDetailPane({
+  item,
+  catalog,
+  cacheOnly = false,
+  cachedSnippet,
+  allTags,
+  history,
+  historyLoading,
+  loadingMore,
+  historyError,
+  notice,
+  fullWidth = false,
+  onToggleFullWidth,
+  generationBar,
+  resetToTranscriptSeq = 0,
+  onBack,
+  onRefresh,
+  onLoadMore,
+  onSaveMeta,
+  onContinue,
+  onResumeCli,
+  onOpenHandoff,
+  onOpenRelay,
+  onDistill,
+  onNoteDirtyChange,
+}: SessionDetailPaneProps) {
+  const locale = useUiLocale();
+  const idPrefix = useId();
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [subTab, setSubTab] = useState<SessionDetailSubTab>("transcript");
+
+  const noteCard = useSectionCardState(item.note ?? "", {
+    entityKey: item.echoKey,
+    isEqual: (a, b) => a.trim() === b.trim(),
+  });
+  const [savingNote, setSavingNote] = useState(false);
+  const [noteError, setNoteError] = useState<string | null>(null);
+
+  const title = item.title?.trim() || item.nativeSessionId || item.echoKey;
+  const noteChanged = noteCard.dirty;
+
+  useEffect(() => {
+    onNoteDirtyChange?.(noteChanged);
+  }, [noteChanged, onNoteDirtyChange]);
+
+  useEffect(
+    () => () => {
+      onNoteDirtyChange?.(false);
+    },
+    [onNoteDirtyChange],
+  );
+
+  useEffect(() => {
+    if (resetToTranscriptSeq > 0) {
+      setSubTab("transcript");
+    }
+  }, [resetToTranscriptSeq]);
+
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+  }, [item.echoKey, subTab]);
+
+  const activeHistory = history && history.echoKey === item.echoKey ? history : null;
+  const canLoadMore = !historyLoading && Boolean(activeHistory?.truncated && activeHistory.oldestId);
+  const { supported: tuiSupported, hint: tuiHint } = resolveEchoTuiResumeState(
+    item.targetId,
+    catalog.adapterCapabilities,
+  );
+
+  const assistantFallback = tr("shared.transcript.assistant", "助手");
+  const resolvedRoleLabel = useMemo(
+    () => resolveAssistantRoleLabel(item, catalog),
+    [catalog, item, locale],
+  );
+  const assistantLabel = resolvedRoleLabel ?? assistantFallback;
+  const roleLabels = useMemo(
+    () => (resolvedRoleLabel ? { assistant: resolvedRoleLabel } : undefined),
+    [resolvedRoleLabel],
+  );
+
+  const subtitleParts = useMemo(() => {
+    const parts = [sourceLabel(item.sourceKind), assistantLabel];
+    if (item.targetId && !assistantLabel.toLowerCase().includes(item.targetId.toLowerCase())) {
+      parts.push(item.targetId);
+    }
+    return parts.filter(Boolean);
+  }, [assistantLabel, item.sourceKind, item.targetId, locale]);
+
+  const metaBadgeCount = item.tags.length + (item.note?.trim() ? 1 : 0);
+  const isWorkspaceSession = item.sourceKind === "workspace";
+
+  const submitNote = async () => {
+    const submittedNote = noteCard.draft;
+    const submittedKey = item.echoKey;
+    setSavingNote(true);
+    setNoteError(null);
+    try {
+      await onSaveMeta({ note: submittedNote });
+      noteCard.commit(submittedNote, submittedKey);
+    } catch (err) {
+      setNoteError(errorText(err));
+    } finally {
+      setSavingNote(false);
+    }
+  };
+
+  return (
+    <div className="sp-inspector echoes-detail-pane" data-echoes-detail-pane="">
+      <DetailBar
+        title={title}
+        subtitle={subtitleParts.join(" · ")}
+        onBack={onBack}
+        actions={
+          <>
+            {!cacheOnly &&
+              (isWorkspaceSession ? (
+                <Button size="small" variant="primary" data-action="handoff-session" onClick={onOpenHandoff}>
+                  {t("echoes.sessions.handoff", "跨身份交接…")}
+                </Button>
+              ) : (
+                <Button size="small" variant="primary" data-action="continue-session" onClick={onContinue}>
+                  {t("echoes.sessions.continue", "延续会话")}
+                </Button>
+              ))}
+            <ActionMenu
+              ariaLabel={t("echoes.sessions.moreActions", "更多操作")}
+              items={[
+                ...(!cacheOnly && !isWorkspaceSession
+                  ? [
+                      {
+                        id: "handoff",
+                        label: t("echoes.sessions.handoff", "跨身份交接…"),
+                        onSelect: onOpenHandoff,
+                      },
+                    ]
+                  : []),
+                ...(!cacheOnly && isWorkspaceSession
+                  ? [
+                      {
+                        id: "continue",
+                        label: t("echoes.sessions.continue", "延续会话"),
+                        onSelect: onContinue,
+                      },
+                    ]
+                  : []),
+                ...(!cacheOnly && onResumeCli
+                  ? [
+                      {
+                        id: "resume-cli",
+                        label: t("echoes.sessions.resumeCli", "在终端继续…"),
+                        description: !tuiSupported ? tuiHint : undefined,
+                        disabled: !tuiSupported,
+                        onSelect: onResumeCli,
+                      },
+                    ]
+                  : []),
+                ...(!cacheOnly && onOpenRelay
+                  ? [
+                      {
+                        id: "to-relay",
+                        label: t("echoes.sessions.toRelay", "转入多身份工作台续聊"),
+                        onSelect: onOpenRelay,
+                      },
+                    ]
+                  : []),
+                ...(!cacheOnly && onDistill
+                  ? [
+                      {
+                        id: "distill",
+                        label: t("echoes.sessions.distillAction", "忆庭提炼…"),
+                        onSelect: onDistill,
+                      },
+                    ]
+                  : []),
+                ...(onToggleFullWidth
+                  ? [
+                      {
+                        id: "toggle-width",
+                        label: fullWidth
+                          ? t("echoes.detail.restoreSplit", "双栏视图")
+                          : t("echoes.detail.expandFull", "全宽阅读"),
+                        separatorBefore: !cacheOnly,
+                        onSelect: onToggleFullWidth,
+                      },
+                    ]
+                  : []),
+                {
+                  id: "refresh",
+                  label: t("echoes.sessions.refresh", "刷新"),
+                  disabled: historyLoading,
+                  separatorBefore: !onToggleFullWidth && !cacheOnly,
+                  onSelect: onRefresh,
+                },
+              ]}
+            />
+          </>
+        }
+      />
+
+      <div className="echoes-detail-subbar" data-echoes-subbar="">
+        <ConfigSubTabs<SessionDetailSubTab>
+          className="echoes-detail-subtabs"
+          idPrefix={`${idPrefix}-sub`}
+          ariaLabel={t("echoes.detail.subtabAria", "会话详情分区")}
+          value={subTab}
+          onChange={setSubTab}
+          items={[
+            {
+              id: "transcript",
+              label: t("echoes.detail.tabTranscript", "上下文"),
+              badge: activeHistory ? activeHistory.messages.length : undefined,
+            },
+            {
+              id: "meta",
+              label: t("echoes.detail.tabMeta", "信息与备注"),
+              dirty: noteChanged,
+              badge: !noteChanged && metaBadgeCount > 0 ? metaBadgeCount : undefined,
+            },
+          ]}
+        />
+
+        {subTab === "transcript" && (
+          <div className="echoes-detail-subbar-tools">
+            <TranscriptLayoutToggle />
+            {onToggleFullWidth && (
+              <Button
+                size="small"
+                variant="quiet"
+                className="echoes-width-toggle-btn"
+                data-action="toggle-detail-width"
+                onClick={onToggleFullWidth}
+              >
+                {fullWidth
+                  ? t("echoes.detail.restoreSplit", "双栏视图")
+                  : t("echoes.detail.expandFull", "全宽阅读")}
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {generationBar}
+
+      <div ref={scrollRef} className="echoes-detail-scroll" data-echoes-detail-scroll="">
+        {cacheOnly && (
+          <div className="echoes-detail-notices">
+            <Notice
+              tone="info"
+              title={t("echoes.detail.cacheTitle", "当前仅命中本地全文索引缓存")}
+              text={
+                cachedSnippet
+                  ? t("echoes.detail.cacheSnippet", "命中摘录：{text}", { text: cachedSnippet })
+                  : t("echoes.detail.cacheFallback", "原会话不在当前实时列表中，下方将尝试回读原始记录。")
+              }
+            />
+          </div>
+        )}
+
+        {notice && (
+          <div className="echoes-detail-notices">
+            <Notice tone={notice.tone} title={notice.title} text={notice.text} />
+          </div>
+        )}
+
+        <ConfigSubTabPanel
+          id="transcript"
+          activeValue={subTab}
+          idPrefix={`${idPrefix}-sub`}
+          keepMounted
+          className="echoes-transcript-panel"
+        >
+          <div className="echoes-transcript-stage" data-echoes-transcript-stage="">
+            {historyError ? (
+              <Notice
+                tone="warn"
+                title={t("echoes.detail.historyErrTitle", "暂时无法读取会话正文")}
+                text={historyError}
+                actions={
+                  <Button size="small" variant="quiet" onClick={onRefresh}>
+                    {t("echoes.detail.retry", "重试")}
+                  </Button>
+                }
+              />
+            ) : historyLoading && !activeHistory ? (
+              <div className="echoes-transcript-empty">
+                <EmptyState center text={t("echoes.detail.historyLoading", "正在读取会话历史…")} />
+              </div>
+            ) : !activeHistory ? (
+              <div className="echoes-transcript-empty">
+                <EmptyState center text={t("echoes.detail.historyEmpty", "该会话暂无可展示的历史消息。")} />
+              </div>
+            ) : (
+              <SessionTranscriptView
+                messages={activeHistory.messages}
+                mode="history"
+                roleLabels={roleLabels}
+                emptyText={t("echoes.detail.historyEmpty", "该会话暂无可展示的历史消息。")}
+                hasOlder={canLoadMore}
+                loadingOlder={loadingMore}
+                onLoadOlder={onLoadMore}
+                loadOlderLabel={t("echoes.detail.loadOlder", "加载更早消息")}
+                formatTime={shortTime}
+              />
+            )}
+          </div>
+        </ConfigSubTabPanel>
+
+        <ConfigSubTabPanel
+          id="meta"
+          activeValue={subTab}
+          idPrefix={`${idPrefix}-sub`}
+          keepMounted
+          className="echoes-meta-panel"
+        >
+          <PropList
+            items={[
+              { label: t("echoes.filter.source", "来源"), value: sourceLabel(item.sourceKind) },
+              { label: t("echoes.detail.speaker", "发言人 / 身份"), value: assistantLabel },
+              { label: t("echoes.filter.harness", "Harness"), value: item.targetId, mono: true },
+              ...(item.workspaceId
+                ? [
+                    {
+                      label: t("echoes.detail.workspaceMember", "工作区 / 成员"),
+                      value: `${item.workspaceName ?? item.workspaceId}${item.memberId ? ` · ${item.memberId}` : ""}`,
+                    },
+                  ]
+                : []),
+              {
+                label: t("echoes.detail.status", "会话状态"),
+                value: cacheOnly ? (
+                  <StatusBadge tone="waiting">{t("echoes.sessions.cacheOnly", "仅索引缓存")}</StatusBadge>
+                ) : item.active ? (
+                  <StatusBadge tone="working">{t("echoes.sessions.running", "运行中")}</StatusBadge>
+                ) : (
+                  <StatusBadge tone="ok">{t("echoes.sessions.archived", "历史存档")}</StatusBadge>
+                ),
+              },
+              { label: t("echoes.detail.node", "执行节点"), value: item.nodeId || "local", mono: true },
+              { label: t("echoes.detail.updated", "更新时间"), value: shortTime(item.updatedAt ?? item.createdAt) },
+            ]}
+          />
+
+          {item.cwd && (
+            <div className="echoes-dir-strip">
+              <div className="sp-directory">
+                <div className="sp-directory-main">
+                  <span className="sp-directory-path" title={item.cwd}>
+                    {item.cwd}
+                  </span>
+                  <span className="sp-directory-note">
+                    {t("echoes.detail.nativeId", "原生会话 ID：{id}", { id: item.nativeSessionId })}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="echoes-detail-cards">
+            <ConfigSectionCard
+              title={t("echoes.detail.metaTitle", "标签与备注")}
+              subtitle={t("echoes.detail.metaSub", "标签增删立即落盘本机；备注修改后点击下方「保存」生效。")}
+              dirty={noteChanged}
+              badge={<SaveBoundaryPill state={noteChanged ? "dirty" : "active"} />}
+              footActions={
+                <CardSaveBar
+                  dirty={noteChanged}
+                  saving={savingNote}
+                  changeToken={noteCard.changeToken}
+                  onSave={submitNote}
+                  onReset={() => {
+                    noteCard.reset();
+                    setNoteError(null);
+                  }}
+                />
+              }
+            >
+              <div className="echoes-meta-grid">
+                <UserTagEditor
+                  itemKey={item.echoKey}
+                  userTags={item.tags}
+                  suggestions={allTags}
+                  onSave={(tags) => onSaveMeta({ tags })}
+                />
+                <div className="echoes-note-row">
+                  <input
+                    className="sp-input"
+                    value={noteCard.draft}
+                    placeholder={t("echoes.detail.notePh", "添加简短备注（便于后续检索）…")}
+                    maxLength={1000}
+                    onChange={(e) => noteCard.setDraft(e.target.value)}
+                  />
+                </div>
+                {noteError && (
+                  <Notice
+                    tone="error"
+                    title={t("echoes.detail.noteSaveFail", "保存备注失败（可修改或直接重试）")}
+                    text={noteError}
+                  />
+                )}
+              </div>
+            </ConfigSectionCard>
+          </div>
+        </ConfigSubTabPanel>
+      </div>
+    </div>
+  );
+});
