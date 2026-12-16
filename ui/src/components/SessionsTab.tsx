@@ -770,11 +770,11 @@ export const SessionsTab = memo(function SessionsTab({
 
       <ConfirmDialog
         open={pendingNav !== null}
-        title={t("echoes.detail.noteDiscardTitle", "放弃未保存的会话备注？")}
+        title={t("echoes.detail.noteDiscardTitle", "放弃未保存的标签与备注？")}
         text={
           pendingNav?.kind === "back"
-            ? t("echoes.detail.noteDiscardBackText", "当前会话的备注修改尚未保存，返回列表后会丢失未保存的文字。")
-            : t("echoes.detail.noteDiscardText", "当前会话的备注修改尚未保存，切换会话后会丢失未保存的文字。")
+            ? t("echoes.detail.noteDiscardBackText", "当前会话的标签或备注修改尚未保存，返回列表后会丢失未保存改动。")
+            : t("echoes.detail.noteDiscardText", "当前会话的标签或备注修改尚未保存，切换会话后会丢失未保存改动。")
         }
         confirmLabel={
           pendingNav?.kind === "back"

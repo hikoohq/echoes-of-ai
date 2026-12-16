@@ -13,12 +13,13 @@ import {
   IdentitySelect,
   IdentityWorkbench,
   KnowledgeBrowser,
+  PageSaveBar,
   PaperTabs,
   ProgressiveGuidePanel,
-  SaveBoundaryPill,
   StandaloneSettingsPanel,
   StatusBar,
   useHostSurface,
+  usePageDraftState,
   usePaperToast,
   useProgressiveGuideState,
   useUiBridge,
@@ -48,7 +49,7 @@ import { CliWorkbench } from "@hikoo-core/ai-weaver-ui/terminal";
 import { EmbeddedDistillDrawer } from "./components/EmbeddedDistillDrawer.js";
 import { HandoffDrawer, type HandoffModalMode } from "./components/HandoffDrawer.js";
 import { SessionsTab } from "./components/SessionsTab.js";
-import { SourcesTab, type SourceCardTarget } from "./components/SourcesTab.js";
+import { SourcesTab, type SourceCardTarget, type SourcesDraft } from "./components/SourcesTab.js";
 import {
   buildOutcomeNotice,
   decodeIdentityKey,
@@ -246,7 +247,10 @@ export function EchoesApp() {
   const wasModalOpenRef = useRef(false);
 
   const noteDirtyRef = useRef(false);
+  const sourcesEditDirtyRef = useRef(false);
+  const [sourcesResetSeq, setSourcesResetSeq] = useState(0);
   const [pendingNoteConfirm, setPendingNoteConfirm] = useState<{
+    title?: string;
     text: string;
     confirmLabel: string;
     onConfirm: () => void;
@@ -254,6 +258,10 @@ export function EchoesApp() {
 
   const handleSessionNoteDirtyChange = useCallback((dirty: boolean) => {
     noteDirtyRef.current = dirty;
+  }, []);
+
+  const handleSourcesDirtyChange = useCallback((dirty: boolean) => {
+    sourcesEditDirtyRef.current = dirty;
   }, []);
 
   const modalOpen =
@@ -873,12 +881,12 @@ export function EchoesApp() {
     [bridge, loadList, loadSourcesStatus, locale, setStatus, syncingScope, toast],
   );
 
-  const handleUpdateSources = useCallback(
-    async (patch: Partial<Omit<EchoSourcesConfig, "specVersion">>) => {
+  const handleSaveSources = useCallback(
+    async (next: SourcesDraft) => {
       if (!bridge) return;
       setSavingSources(true);
       try {
-        await bridge.invoke<EchoSourcesConfig>("echoes.sources.set", patch);
+        await bridge.invoke<EchoSourcesConfig>("echoes.sources.set", next);
         const msg = t("echoes.sources.saved", "来源配置已保存。");
         setStatus(msg);
         toast.push({ tone: "ok", text: msg, sound: "knock" });
@@ -889,52 +897,12 @@ export function EchoesApp() {
         const msg = errorText(err);
         setStatus(msg, true);
         toast.push({ tone: "error", text: msg });
+        throw err;
       } finally {
         setSavingSources(false);
       }
     },
     [bridge, loadList, loadSourcesStatus, setStatus, toast],
-  );
-
-  const handleToggleSource = useCallback(
-    async (card: SourceCardTarget, nextEnabled: boolean) => {
-      if (!bridge) return;
-      if (card.kind === "standalone") {
-        await handleUpdateSources({ includeStandalone: nextEnabled });
-        return;
-      }
-      setSavingSources(true);
-      try {
-        const latest = await bridge.invoke<EchoSourcesConfig>("echoes.sources.get");
-        let patch: Partial<Omit<EchoSourcesConfig, "specVersion">> | null = null;
-        if (card.kind === "workspace" && card.workspaceId) {
-          const next = nextEnabled
-            ? latest.disabledWorkspaces.filter((id) => id !== card.workspaceId)
-            : [...new Set([...latest.disabledWorkspaces, card.workspaceId])];
-          patch = { disabledWorkspaces: next };
-        } else if (card.kind === "native" && card.targetId) {
-          const next = nextEnabled
-            ? latest.disabledTargets.filter((id) => id !== card.targetId)
-            : [...new Set([...latest.disabledTargets, card.targetId])];
-          patch = { disabledTargets: next };
-        }
-        if (!patch) return;
-        await bridge.invoke<EchoSourcesConfig>("echoes.sources.set", patch);
-        const msg = t("echoes.sources.saved", "来源配置已保存。");
-        setStatus(msg);
-        toast.push({ tone: "ok", text: msg, sound: "knock" });
-        await loadSourcesStatus();
-        void loadList();
-        if (filterQueryRef.current.trim()) setSearchRev((r) => r + 1);
-      } catch (err) {
-        const msg = errorText(err);
-        setStatus(msg, true);
-        toast.push({ tone: "error", text: msg });
-      } finally {
-        setSavingSources(false);
-      }
-    },
-    [bridge, handleUpdateSources, loadList, loadSourcesStatus, setStatus, toast],
   );
 
   const handleClearIndex = useCallback(
@@ -1055,15 +1023,29 @@ export function EchoesApp() {
       if (target.kind === "workspace" && target.workspaceId) nextValues.workspaceId = [target.workspaceId];
       else if (target.kind === "native" && target.targetId) nextValues.targetId = [target.targetId];
       const apply = () => {
+        if (sourcesEditDirtyRef.current) {
+          sourcesEditDirtyRef.current = false;
+          setSourcesResetSeq((n) => n + 1);
+        }
         setFilterState({ ...EMPTY_FILTER_STATE, values: nextValues });
         clearSelection();
         setDesktopMode((prev) => (prev === "detail" ? "split" : prev));
         setMobileView("list");
         setActiveTab("sessions");
       };
+      if (sourcesEditDirtyRef.current) {
+        setPendingNoteConfirm({
+          title: t("echoes.sources.discardTitle", "放弃未保存的来源配置？"),
+          text: t("echoes.sources.discardText", "来源管理页有尚未保存的采集开关改动，离开后将丢失这些未保存改动。"),
+          confirmLabel: t("echoes.detail.noteDiscardConfirm", "放弃并切换"),
+          onConfirm: apply,
+        });
+        return;
+      }
       if (noteDirtyRef.current && selectedKeyRef.current) {
         setPendingNoteConfirm({
-          text: t("echoes.detail.noteDiscardText", "当前会话的备注修改尚未保存，切换会话后会丢失未保存的文字。"),
+          title: t("echoes.detail.noteDiscardTitle", "放弃未保存的标签与备注？"),
+          text: t("echoes.detail.noteDiscardText", "当前会话的标签或备注修改尚未保存，切换会话后会丢失未保存改动。"),
           confirmLabel: t("echoes.detail.noteDiscardConfirm", "放弃并切换"),
           onConfirm: apply,
         });
@@ -1170,6 +1152,17 @@ export function EchoesApp() {
     [historianConfig],
   );
 
+  const defaultIdentityDraft = usePageDraftState(configuredDefaultIdentityKey, {
+    entityKey: "echoes-standalone-default-identity",
+  });
+  const defaultIdentityDirtyRef = useRef(false);
+  defaultIdentityDirtyRef.current = defaultIdentityDraft.dirty;
+  const [defaultIdentitySaveError, setDefaultIdentitySaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDefaultIdentitySaveError(null);
+  }, [defaultIdentityDraft.changeToken]);
+
   const defaultDistillIdentityId = configuredDefaultIdentityKey || distillIdentities[0]?.id || "";
 
   const standaloneKnowledgeTiers = useMemo<HistorianTierOption[]>(
@@ -1211,37 +1204,38 @@ export function EchoesApp() {
     return out;
   }, [historianConfig, locale, sharedDistillWorkspace]);
 
-  const handleSetStandaloneDefaultIdentity = useCallback(
-    async (identityKey: string) => {
-      if (!bridge || savingDefaultIdentity) return;
-      setSavingDefaultIdentity(true);
-      try {
-        const ref = identityKey ? decodeIdentityKey(identityKey) : null;
-        const next = await bridge.invoke<EchoHistorianConfigResponse>(
-          "echoes.historian.setDefaultIdentity",
-          ref && "harness" in ref
-            ? { harnessId: ref.harness }
-            : ref && "identity" in ref
-              ? { identityId: ref.identity }
-              : {},
-        );
-        setHistorianConfig(next);
-        setStatus(t("echoes.historian.standaloneIdSaved", "已更新全局默认忆庭身份。"));
-        toast.push({
-          tone: "ok",
-          text: t("echoes.historian.standaloneIdSaved", "已更新全局默认忆庭身份。"),
-          sound: "knock",
-        });
-      } catch (err) {
-        const msg = errorText(err);
-        setStatus(msg, true);
-        toast.push({ tone: "error", text: msg });
-      } finally {
-        setSavingDefaultIdentity(false);
-      }
-    },
-    [bridge, savingDefaultIdentity, setStatus, toast],
-  );
+  const handleSaveStandaloneDefaultIdentity = useCallback(async () => {
+    if (!bridge || savingDefaultIdentity || !defaultIdentityDraft.dirty) return;
+    const submittedKey = defaultIdentityDraft.draft;
+    setSavingDefaultIdentity(true);
+    setDefaultIdentitySaveError(null);
+    try {
+      const ref = submittedKey ? decodeIdentityKey(submittedKey) : null;
+      const next = await bridge.invoke<EchoHistorianConfigResponse>(
+        "echoes.historian.setDefaultIdentity",
+        ref && "harness" in ref
+          ? { harnessId: ref.harness }
+          : ref && "identity" in ref
+            ? { identityId: ref.identity }
+            : {},
+      );
+      setHistorianConfig(next);
+      defaultIdentityDraft.commit(submittedKey, "echoes-standalone-default-identity");
+      setStatus(t("echoes.historian.standaloneIdSaved", "已更新全局默认忆庭身份。"));
+      toast.push({
+        tone: "ok",
+        text: t("echoes.historian.standaloneIdSaved", "已更新全局默认忆庭身份。"),
+        sound: "knock",
+      });
+    } catch (err) {
+      const msg = errorText(err);
+      setDefaultIdentitySaveError(msg);
+      setStatus(msg, true);
+      toast.push({ tone: "error", text: msg });
+    } finally {
+      setSavingDefaultIdentity(false);
+    }
+  }, [bridge, defaultIdentityDraft, savingDefaultIdentity, setStatus, toast]);
 
   const handleOpenPolicyConfig = useCallback(
     (workspaceId?: string) => {
@@ -1612,17 +1606,18 @@ export function EchoesApp() {
   const sourcesContent = useMemo(
     () => (
       <SourcesTab
+        key={`sources:${sourcesResetSeq}`}
         status={sourcesStatus}
         syncingScope={syncingScope}
         savingSources={savingSources}
-        onUpdateSources={handleUpdateSources}
-        onToggleSource={handleToggleSource}
+        onSaveSources={handleSaveSources}
+        onDirtyChange={handleSourcesDirtyChange}
         onSyncScope={handleSyncScope}
         onClearIndex={handleClearIndex}
         onViewSessions={handleViewSourceSessions}
       />
     ),
-    [handleClearIndex, handleSyncScope, handleToggleSource, handleUpdateSources, handleViewSourceSessions, savingSources, sourcesStatus, syncingScope],
+    [handleClearIndex, handleSaveSources, handleSourcesDirtyChange, handleSyncScope, handleViewSourceSessions, savingSources, sourcesResetSeq, sourcesStatus, syncingScope],
   );
 
   const [workbenchFocus, setWorkbenchFocus] = useState<IdentityWorkbenchFocusRequest | null>(null);
@@ -1639,15 +1634,15 @@ export function EchoesApp() {
           <div className="echoes-standalone-id-bar">
             <ConfigSectionCard
               title={t("echoes.historian.standaloneIdTitle", "默认忆庭身份（仅写入全局默认 ~/.hikoo/historian.json）")}
-              subtitle={t("echoes.historian.standaloneIdSub", "独立窗口仅读写全局 L1 知识库；切换身份仅更新默认身份字段，不覆盖其他全局策略。")}
-              badge={<SaveBoundaryPill state="instant" />}
+              subtitle={t("echoes.historian.standaloneIdSubUnified", "独立窗口仅读写全局 L1 知识库；调整默认身份后请点击底部保存栏落盘，不覆盖其他全局策略。")}
+              dirty={defaultIdentityDraft.dirty}
             >
               <div className="echoes-standalone-id-row">
                 <div className="echoes-standalone-id-picker">
                   <IdentitySelect
                     label={t("echoes.historian.standaloneIdTitle", "默认忆庭身份")}
                     options={distillIdentities}
-                    value={configuredDefaultIdentityKey}
+                    value={defaultIdentityDraft.draft}
                     disabled={savingDefaultIdentity}
                     allowEmpty
                     emptyLabel={t("echoes.sessions.clearChecks", "清空")}
@@ -1660,15 +1655,15 @@ export function EchoesApp() {
                       ),
                       onClick: handleOpenIdentityScan,
                     }}
-                    onChange={(val) => void handleSetStandaloneDefaultIdentity(val)}
+                    onChange={(val) => defaultIdentityDraft.setDraft(val)}
                   />
                 </div>
-                {configuredDefaultIdentityKey && (
+                {defaultIdentityDraft.draft && (
                   <Button
                     size="small"
                     variant="quiet"
                     disabled={savingDefaultIdentity}
-                    onClick={() => void handleSetStandaloneDefaultIdentity("")}
+                    onClick={() => defaultIdentityDraft.setDraft("")}
                   >
                     {t("echoes.sessions.clearChecks", "清空")}
                   </Button>
@@ -1688,17 +1683,35 @@ export function EchoesApp() {
             onTriggerDistill={handleTriggerDistillFromKnowledge}
             distillButtonLabel={t("echoes.historian.distillFromSessions", "从会话提炼…")}
           />
+          <PageSaveBar
+            mode="edit"
+            dirty={defaultIdentityDraft.dirty}
+            saving={savingDefaultIdentity}
+            dirtySections={
+              defaultIdentityDraft.dirty
+                ? [{ id: "default-identity", label: t("echoes.historian.standaloneIdShort", "默认忆庭身份") }]
+                : undefined
+            }
+            errorText={defaultIdentitySaveError}
+            changeToken={defaultIdentityDraft.changeToken}
+            onSave={handleSaveStandaloneDefaultIdentity}
+            onReset={() => {
+              setDefaultIdentitySaveError(null);
+              defaultIdentityDraft.reset();
+            }}
+          />
         </div>
       </div>
     ),
     [
-      configuredDefaultIdentityKey,
+      defaultIdentityDraft,
+      defaultIdentitySaveError,
       distillIdentities,
-      handleReadKnowledge,
       handleOpenIdentityScan,
+      handleReadKnowledge,
       handleRefreshKnowledge,
       handleSaveKnowledgeFromBrowser,
-      handleSetStandaloneDefaultIdentity,
+      handleSaveStandaloneDefaultIdentity,
       handleTriggerDistillFromKnowledge,
       knowledgeEntries,
       knowledgeHighlight,
@@ -1850,6 +1863,39 @@ export function EchoesApp() {
     return matched.length === 1 ? { harness: matched[0].id } : undefined;
   }, [catalog.harnesses, resumeCliItem]);
 
+  const handleTabChange = useCallback(
+    (nextId: EchoesTabId) => {
+      if (nextId === activeTab) return;
+      if (activeTab === "sources" && sourcesEditDirtyRef.current) {
+        setPendingNoteConfirm({
+          title: t("echoes.sources.discardTitle", "放弃未保存的来源配置？"),
+          text: t("echoes.sources.discardText", "来源管理页有尚未保存的采集开关改动，离开后将丢失这些未保存改动。"),
+          confirmLabel: t("echoes.detail.noteDiscardConfirm", "放弃并切换"),
+          onConfirm: () => {
+            sourcesEditDirtyRef.current = false;
+            setSourcesResetSeq((n) => n + 1);
+            setActiveTab(nextId);
+          },
+        });
+        return;
+      }
+      if (activeTab === "knowledge" && defaultIdentityDirtyRef.current) {
+        setPendingNoteConfirm({
+          title: t("echoes.historian.discardIdentityTitle", "放弃未保存的默认忆庭身份？"),
+          text: t("echoes.historian.discardIdentityText", "默认忆庭身份修改尚未保存，离开后将恢复原设置。"),
+          confirmLabel: t("echoes.detail.noteDiscardConfirm", "放弃并切换"),
+          onConfirm: () => {
+            defaultIdentityDraft.reset();
+            setActiveTab(nextId);
+          },
+        });
+        return;
+      }
+      setActiveTab(nextId);
+    },
+    [activeTab, defaultIdentityDraft],
+  );
+
   return (
     <main className="echoes-root" id="echoes-page" data-dialog-inert-root="">
       <section
@@ -1866,7 +1912,7 @@ export function EchoesApp() {
           className="echoes-tabs"
           tabs={tabs}
           activeId={activeTab}
-          onChange={(id) => setActiveTab(id as EchoesTabId)}
+          onChange={(id) => handleTabChange(id as EchoesTabId)}
           ariaLabel={t("echoes.tabs.aria", "AI 的回响分区")}
           trailing={<GuideTriggerButton open={guide.open} onToggle={guide.toggle} attention={echoesEmpty} />}
         />
@@ -2055,7 +2101,7 @@ export function EchoesApp() {
 
       <ConfirmDialog
         open={pendingNoteConfirm !== null}
-        title={t("echoes.detail.noteDiscardTitle", "放弃未保存的会话备注？")}
+        title={pendingNoteConfirm?.title ?? t("echoes.detail.noteDiscardTitle", "放弃未保存的标签与备注？")}
         text={pendingNoteConfirm?.text ?? ""}
         confirmLabel={pendingNoteConfirm?.confirmLabel ?? t("echoes.detail.noteDiscardConfirm", "放弃并切换")}
         cancelLabel={t("echoes.enqueue.cancel", "取消")}

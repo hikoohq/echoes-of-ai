@@ -271,6 +271,7 @@ body {
 .echoes-meta-panel {
   display: flex;
   flex-direction: column;
+  flex: 1 0 auto;
   gap: 0;
   min-width: 0;
 }
@@ -462,7 +463,19 @@ body {
 }
 
 .echoes-sources-grid {
+  flex: 1 0 auto;
   padding: var(--sp-space-3);
+}
+
+.echoes-sources-surface > .sp-page-save-bar {
+  box-sizing: border-box;
+  border-radius: 0 0 var(--sp-radius-m) var(--sp-radius-m);
+}
+
+.echoes-detail-scroll > .sp-page-save-bar,
+.echoes-knowledge-wrap > .sp-page-save-bar {
+  box-sizing: border-box;
+  flex: none;
 }
 
 .echoes-sources-grid .paper-card-footer {

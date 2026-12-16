@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { EventEmitter, once } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -296,6 +296,30 @@ test("notes and native migration preserve open document extensions", async (t) =
   const { entries, future } = JSON.parse(await readFile(metaFile, "utf8"));
   assert.deepEqual([entries[to].note, entries[to]["x-source"], entries[to]["x-target"], entries[from], entries["rec:plain"], entries[other], future],
     [undefined, extension, true, undefined, undefined, { note: "Untouched", "x-other": true }, extension]);
+});
+
+test("combined Echoes saves persist all supplied fields and keep prior metadata on failure", async t => {
+  const f = await fixture(t, [WORKSPACE]), echoKey = "rec:r-a";
+  const history = () => f.call<EchoHistoryResponse>("history", { recordId: "r-a" });
+  await f.call("meta.update", { echoKey, note: " Retained note ", tags: [" review ", "review"] });
+  const { meta } = await history();
+  assert.deepEqual([meta?.note, meta?.tags], ["Retained note", ["review"]]);
+  await assert.rejects(f.call("meta.update", { echoKey, note: "Invalid draft", tags: ["x".repeat(41)] }), { code: "INVALID_ARGUMENT" });
+  assert.deepEqual((await history()).meta, meta);
+
+  const tagsFile = userTagsPath(f.home), backup = join(f.home, "saved-user-tags.json");
+  await rename(tagsFile, backup);
+  await mkdir(tagsFile);
+  await assert.rejects(f.call("meta.update", { echoKey, note: "Failed draft", tags: ["failed"] }), { code: "EISDIR" });
+  await rm(tagsFile, { recursive: true });
+  await rename(backup, tagsFile);
+  assert.deepEqual((await history()).meta, meta);
+
+  const sources = { includeStandalone: false, includeNative: false, disabledWorkspaces: ["ws-a"], disabledTargets: ["codex-cli"] };
+  const saved = await f.call("sources.set", sources);
+  assert.deepEqual(saved, { specVersion: "1", ...sources });
+  await assert.rejects(f.call("sources.set", { includeNative: true, disabledTargets: ["invalid id"] }), { code: "INVALID_ARGUMENT" });
+  assert.deepEqual(await f.call("sources.get"), saved);
 });
 
 test("historian previews selected offline sessions and only explicit knowledge saves write Markdown", async (t) => {

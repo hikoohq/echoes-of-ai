@@ -1,6 +1,7 @@
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { isVortexError, type UserTagsStoreFile } from "@hikoo-core/ai-law-contracts";
-import { readUserTagsFile, resolveResourceUserTags, userTagKey, userTagsPath } from "@hikoo-core/ai-scroll-spec";
+import { failedPrecondition, isVortexError, type UserTagsStoreFile } from "@hikoo-core/ai-law-contracts";
+import { normalizeUserTags, readUserTagsFile, resolveResourceUserTags, userTagKey, userTagsPath } from "@hikoo-core/ai-scroll-spec";
 import { readJsonValidated, hikooIdSchema, writeJsonAtomic, writeJsonValidated, z } from "@hikoo-core/ai-tide-core";
 import {
   SOURCE_KINDS,
@@ -131,11 +132,13 @@ export class EchoesStore {
   }
 
   async updateMeta(echoKey: string, patch: { tags?: string[]; note?: string }): Promise<EchoMetaEntry> {
-    const doc = await this.readMetaDocument();
-    const { entries } = doc;
-    const prev = entries[echoKey];
+    userTagKey("session", echoKey);
     const tags = patch.tags === undefined ? resolveResourceUserTags(await readUserTagsFile(this.homeDir), "session", echoKey)
-      : await this.writeTags(echoKey, patch.tags);
+      : normalizeUserTags(patch.tags);
+    const previous = await readJsonValidated(this.metaFile, storedMetaSchema);
+    const doc = previous ?? { specVersion: "1", entries: {} };
+    const entries = { ...doc.entries };
+    const prev = entries[echoKey];
     const note = (patch.note ?? prev?.note)?.trim() || undefined;
     const updatedAt = new Date().toISOString();
     if (patch.note !== undefined) {
@@ -143,9 +146,23 @@ export class EchoesStore {
       if (note) entries[echoKey] = { ...extensions, note, updatedAt };
       else if (Object.keys(extensions).length) entries[echoKey] = { ...extensions, updatedAt };
       else delete entries[echoKey];
-      await writeJsonValidated(this.metaFile, storedMetaSchema, doc);
+      await writeJsonValidated(this.metaFile, storedMetaSchema, { ...doc, entries });
     }
-    return { tags, ...(note ? { note } : {}), updatedAt };
+    const meta = { tags, ...(note ? { note } : {}), updatedAt };
+    if (patch.tags === undefined) return meta;
+    try {
+      return { ...meta, tags: await this.writeTags(echoKey, tags) };
+    } catch (error) {
+      if (patch.note !== undefined) {
+        try {
+          if (previous) await writeJsonValidated(this.metaFile, storedMetaSchema, previous);
+          else await rm(this.metaFile, { force: true });
+        } catch {
+          throw failedPrecondition("会话信息保存失败，无法恢复先前的备注。", { code: "ECHO_META_RESTORE_FAILED" });
+        }
+      }
+      throw error;
+    }
   }
 
   async readIndex(): Promise<Record<string, EchoIndexEntry>> {

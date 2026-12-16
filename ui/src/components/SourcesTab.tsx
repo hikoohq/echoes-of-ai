@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActionMenu,
   Button,
@@ -7,19 +7,23 @@ import {
   EmptyState,
   FilterBar,
   Notice,
+  PageSaveBar,
   PropList,
-  SaveBoundaryPill,
   WorkbenchList,
   EMPTY_FILTER_STATE,
+  deepEqualSlice,
   hasActiveFilters,
   resetFilterState,
   useCardDensity,
+  usePageDraftState,
   useUiLocale,
   type FilterField,
   type FilterState,
+  type PageSaveBarDirtySection,
   type WorkbenchCardProps,
 } from "@hikoo-core/ai-weaver-ui/react";
 import {
+  errorText,
   shortTime,
   sourceLabel,
   type EchoSourcesConfig,
@@ -43,12 +47,14 @@ export interface SourceCardTarget {
   lastIndexedAt?: string;
 }
 
+export type SourcesDraft = Omit<EchoSourcesConfig, "specVersion">;
+
 export interface SourcesTabProps {
   status: EchoSourcesStatusResponse;
   syncingScope: string | null;
   savingSources: boolean;
-  onUpdateSources: (patch: Partial<Omit<EchoSourcesConfig, "specVersion">>) => Promise<void>;
-  onToggleSource: (target: SourceCardTarget, nextEnabled: boolean) => Promise<void>;
+  onSaveSources: (next: SourcesDraft) => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
   onSyncScope: (params: {
     scopeKey: string;
     workspaceId?: string;
@@ -64,24 +70,69 @@ export interface SourcesTabProps {
   onViewSessions: (target: SourceCardTarget) => void;
 }
 
+function normalizeIdList(list: readonly string[]): string[] {
+  return [...new Set(list)].sort();
+}
+
 export const SourcesTab = memo(function SourcesTab({
   status,
   syncingScope,
   savingSources,
-  onUpdateSources,
-  onToggleSource,
+  onSaveSources,
+  onDirtyChange,
   onSyncScope,
   onClearIndex,
   onViewSessions,
 }: SourcesTabProps) {
   const locale = useUiLocale();
+  const topCardRef = useRef<HTMLDivElement | null>(null);
+  const gridRef = useRef<HTMLDivElement | null>(null);
   const [filterState, setFilterState] = useState<FilterState>(EMPTY_FILTER_STATE);
   const { density, setDensity } = useCardDensity("list");
   const [confirmClearAll, setConfirmClearAll] = useState(false);
-  const [pendingDisableCard, setPendingDisableCard] = useState<SourceCardTarget | null>(null);
   const [pendingClearCard, setPendingClearCard] = useState<SourceCardTarget | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+
+  const serverDraft = useMemo<SourcesDraft>(
+    () => ({
+      includeStandalone: status.sources.includeStandalone,
+      includeNative: status.sources.includeNative,
+      disabledWorkspaces: normalizeIdList(status.sources.disabledWorkspaces),
+      disabledTargets: normalizeIdList(status.sources.disabledTargets),
+    }),
+    [
+      status.sources.disabledTargets,
+      status.sources.disabledWorkspaces,
+      status.sources.includeNative,
+      status.sources.includeStandalone,
+    ],
+  );
+  const sourcesDraft = usePageDraftState(serverDraft, {
+    entityKey: "echoes-sources",
+    isEqual: deepEqualSlice,
+  });
+
+  useEffect(() => {
+    setSaveError(null);
+  }, [sourcesDraft.changeToken]);
+
+  useEffect(() => {
+    onDirtyChange?.(sourcesDraft.dirty);
+  }, [onDirtyChange, sourcesDraft.dirty]);
+
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
+
+  const disabledWsSet = useMemo(
+    () => new Set(sourcesDraft.draft.disabledWorkspaces),
+    [sourcesDraft.draft.disabledWorkspaces],
+  );
+  const disabledTargetSet = useMemo(
+    () => new Set(sourcesDraft.draft.disabledTargets),
+    [sourcesDraft.draft.disabledTargets],
+  );
 
   const cards = useMemo<SourceCardTarget[]>(() => {
+    const { includeStandalone, includeNative } = sourcesDraft.draft;
     const list: SourceCardTarget[] = [
       {
         key: "standalone",
@@ -89,45 +140,51 @@ export const SourcesTab = memo(function SourcesTab({
         title: sourceLabel("standalone"),
         subtitle: t("echoes.sources.standaloneSub", "通过 Hikoo 独立运行的外部记录；停用后仅从列表隐藏并跳过索引。"),
         meta: t("echoes.sources.standaloneMeta", "Hikoo 独立记录"),
-        enabled: status.standalone.enabled,
-        effectiveEnabled: status.standalone.enabled,
+        enabled: includeStandalone,
+        effectiveEnabled: includeStandalone,
         indexedCount: status.standalone.indexedCount,
         lastIndexedAt: status.standalone.lastIndexedAt,
       },
-      ...status.workspaces.map((ws) => ({
-        key: `ws:${ws.id}`,
-        kind: "workspace" as const,
-        title: ws.name,
-        subtitle: ws.rootPath,
-        meta: t("echoes.sources.wsMeta", "工作区 · {id}", { id: ws.id }),
-        workspaceId: ws.id,
-        enabled: ws.enabled,
-        effectiveEnabled: ws.enabled,
-        indexedCount: ws.indexedCount,
-        lastIndexedAt: ws.lastIndexedAt,
-      })),
-      ...status.targets.map((target) => ({
-        key: `target:${target.targetId}`,
-        kind: "native" as const,
-        title: target.targetId,
-        subtitle:
-          target.harnessNames.length > 0
-            ? t("echoes.sources.nativeRegistered", "已登记 AI 引擎：{names}", { names: target.harnessNames.join("、") })
-            : t("echoes.sources.nativeOrphan", "当前无已登记 AI 引擎（仅保留本地缓存索引）"),
-        meta:
-          target.harnessNames.length > 0
-            ? t("echoes.sources.nativeMetaReg", "原生 CLI · 已登记 AI 引擎")
-            : t("echoes.sources.nativeMetaCache", "原生 CLI · 残留缓存"),
-        targetId: target.targetId,
-        enabled: target.enabled,
-        effectiveEnabled: status.sources.includeNative && target.enabled,
-        globalNativeOff: !status.sources.includeNative,
-        indexedCount: target.indexedCount,
-        lastIndexedAt: target.lastIndexedAt,
-      })),
+      ...status.workspaces.map((ws) => {
+        const enabled = !disabledWsSet.has(ws.id);
+        return {
+          key: `ws:${ws.id}`,
+          kind: "workspace" as const,
+          title: ws.name,
+          subtitle: ws.rootPath,
+          meta: t("echoes.sources.wsMeta", "工作区 · {id}", { id: ws.id }),
+          workspaceId: ws.id,
+          enabled,
+          effectiveEnabled: enabled,
+          indexedCount: ws.indexedCount,
+          lastIndexedAt: ws.lastIndexedAt,
+        };
+      }),
+      ...status.targets.map((target) => {
+        const enabled = !disabledTargetSet.has(target.targetId);
+        return {
+          key: `target:${target.targetId}`,
+          kind: "native" as const,
+          title: target.targetId,
+          subtitle:
+            target.harnessNames.length > 0
+              ? t("echoes.sources.nativeRegistered", "已登记 AI 引擎：{names}", { names: target.harnessNames.join("、") })
+              : t("echoes.sources.nativeOrphan", "当前无已登记 AI 引擎（仅保留本地缓存索引）"),
+          meta:
+            target.harnessNames.length > 0
+              ? t("echoes.sources.nativeMetaReg", "原生 CLI · 已登记 AI 引擎")
+              : t("echoes.sources.nativeMetaCache", "原生 CLI · 残留缓存"),
+          targetId: target.targetId,
+          enabled,
+          effectiveEnabled: includeNative && enabled,
+          globalNativeOff: !includeNative,
+          indexedCount: target.indexedCount,
+          lastIndexedAt: target.lastIndexedAt,
+        };
+      }),
     ];
     return list;
-  }, [locale, status]);
+  }, [disabledTargetSet, disabledWsSet, locale, sourcesDraft.draft, status.standalone, status.targets, status.workspaces]);
 
   const filterFields = useMemo<FilterField[]>(
     () => [
@@ -169,11 +226,75 @@ export const SourcesTab = memo(function SourcesTab({
     });
   }, [cards, filterState]);
 
-  const enabledWorkspaces = status.workspaces.filter((w) => w.enabled).length;
-  const enabledTargets = status.targets.filter((t) => t.enabled).length;
+  const enabledWorkspaces = status.workspaces.filter((w) => !disabledWsSet.has(w.id)).length;
+  const enabledTargets = status.targets.filter((target) => !disabledTargetSet.has(target.targetId)).length;
 
-  const toggleCardEnabled = async (card: SourceCardTarget, nextEnabled: boolean) => {
-    await onToggleSource(card, nextEnabled);
+  const toggleCardEnabled = (card: SourceCardTarget, nextEnabled: boolean) => {
+    sourcesDraft.setDraft((prev) => {
+      if (card.kind === "standalone") {
+        return { ...prev, includeStandalone: nextEnabled };
+      }
+      if (card.kind === "workspace" && card.workspaceId) {
+        const nextDisabled = nextEnabled
+          ? prev.disabledWorkspaces.filter((id) => id !== card.workspaceId)
+          : normalizeIdList([...prev.disabledWorkspaces, card.workspaceId]);
+        return { ...prev, disabledWorkspaces: nextDisabled };
+      }
+      if (card.kind === "native" && card.targetId) {
+        const nextDisabled = nextEnabled
+          ? prev.disabledTargets.filter((id) => id !== card.targetId)
+          : normalizeIdList([...prev.disabledTargets, card.targetId]);
+        return { ...prev, disabledTargets: nextDisabled };
+      }
+      return prev;
+    });
+  };
+
+  const dirtySections = useMemo<PageSaveBarDirtySection[]>(() => {
+    const list: PageSaveBarDirtySection[] = [];
+    const { draft, baseline } = sourcesDraft;
+    if (
+      draft.includeStandalone !== baseline.includeStandalone ||
+      draft.includeNative !== baseline.includeNative
+    ) {
+      list.push({
+        id: "global-toggles",
+        label: t("echoes.sources.sectionGlobal", "全局采集开关"),
+        onJump: () => topCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+      });
+    }
+    if (!deepEqualSlice(draft.disabledWorkspaces, baseline.disabledWorkspaces)) {
+      list.push({
+        id: "workspaces",
+        label: t("echoes.sources.sectionWorkspaces", "工作区来源"),
+        onJump: () => gridRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+      });
+    }
+    if (!deepEqualSlice(draft.disabledTargets, baseline.disabledTargets)) {
+      list.push({
+        id: "targets",
+        label: t("echoes.sources.sectionTargets", "原生 CLI 来源"),
+        onJump: () => gridRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
+      });
+    }
+    return list;
+  }, [locale, sourcesDraft.baseline, sourcesDraft.draft]);
+
+  const handleSave = async () => {
+    if (savingSources || !sourcesDraft.dirty) return;
+    const submitted: SourcesDraft = {
+      includeStandalone: sourcesDraft.draft.includeStandalone,
+      includeNative: sourcesDraft.draft.includeNative,
+      disabledWorkspaces: normalizeIdList(sourcesDraft.draft.disabledWorkspaces),
+      disabledTargets: normalizeIdList(sourcesDraft.draft.disabledTargets),
+    };
+    setSaveError(null);
+    try {
+      await onSaveSources(submitted);
+      sourcesDraft.commit(submitted, "echoes-sources");
+    } catch (err) {
+      setSaveError(errorText(err));
+    }
   };
 
   const buildCard = (card: SourceCardTarget): WorkbenchCardProps => {
@@ -234,15 +355,13 @@ export const SourcesTab = memo(function SourcesTab({
                     id: "disable",
                     label: t("echoes.sources.disable", "停用来源"),
                     disabled: savingSources,
-                    onSelect: () => setPendingDisableCard(card),
+                    onSelect: () => toggleCardEnabled(card, false),
                   }
                 : {
                     id: "enable",
                     label: t("echoes.sources.enable", "启用来源"),
                     disabled: savingSources,
-                    onSelect: () => {
-                      void toggleCardEnabled(card, true);
-                    },
+                    onSelect: () => toggleCardEnabled(card, true),
                   },
               {
                 id: "clear",
@@ -269,11 +388,11 @@ export const SourcesTab = memo(function SourcesTab({
             </div>
           )}
 
-          <div className="echoes-sources-card-wrap">
+          <div className="echoes-sources-card-wrap" ref={topCardRef}>
             <ConfigSectionCard
               title={t("echoes.sources.cardTitle", "索引与采集范围")}
-              subtitle={t("echoes.sources.cardSub", "勾选来源开关立即生效；仅只读扫描并建立本地检索索引，绝不改动原记录。")}
-              badge={<SaveBoundaryPill state="instant" />}
+              subtitle={t("echoes.sources.cardSubUnified", "调整采集来源开关后，点击底部保存栏统一落盘生效；仅只读扫描并建立本地检索索引，绝不改动原记录。")}
+              dirty={sourcesDraft.dirty}
               actions={
                 <>
                   <Button
@@ -311,7 +430,7 @@ export const SourcesTab = memo(function SourcesTab({
                   { label: t("echoes.sources.enabledWs", "启用工作区"), value: `${enabledWorkspaces} / ${status.workspaces.length}` },
                   {
                     label: t("echoes.sources.nativeScan", "原生 CLI 扫描"),
-                    value: status.sources.includeNative
+                    value: sourcesDraft.draft.includeNative
                       ? `${enabledTargets} / ${status.targets.length}`
                       : t("echoes.filter.disabled", "已停用"),
                   },
@@ -322,18 +441,18 @@ export const SourcesTab = memo(function SourcesTab({
                 <label className="sp-check">
                   <input
                     type="checkbox"
-                    checked={status.sources.includeStandalone}
+                    checked={sourcesDraft.draft.includeStandalone}
                     disabled={savingSources}
-                    onChange={(e) => void onUpdateSources({ includeStandalone: e.target.checked })}
+                    onChange={(e) => sourcesDraft.patchDraft({ includeStandalone: e.target.checked })}
                   />
                   <span>{t("echoes.sources.includeStandalone", "包含独立会话")}</span>
                 </label>
                 <label className="sp-check">
                   <input
                     type="checkbox"
-                    checked={status.sources.includeNative}
+                    checked={sourcesDraft.draft.includeNative}
                     disabled={savingSources}
-                    onChange={(e) => void onUpdateSources({ includeNative: e.target.checked })}
+                    onChange={(e) => sourcesDraft.patchDraft({ includeNative: e.target.checked })}
                   />
                   <span>{t("echoes.sources.includeNative", "扫描原生 CLI 历史")}</span>
                 </label>
@@ -354,7 +473,7 @@ export const SourcesTab = memo(function SourcesTab({
             />
           </div>
 
-          <div className="echoes-sources-grid">
+          <div className="echoes-sources-grid" ref={gridRef}>
             <WorkbenchList
               items={visibleCards}
               getKey={(card) => card.key}
@@ -379,6 +498,20 @@ export const SourcesTab = memo(function SourcesTab({
               }
             />
           </div>
+
+          <PageSaveBar
+            mode="edit"
+            dirty={sourcesDraft.dirty}
+            saving={savingSources}
+            dirtySections={dirtySections}
+            errorText={saveError}
+            changeToken={sourcesDraft.changeToken}
+            onSave={handleSave}
+            onReset={() => {
+              setSaveError(null);
+              sourcesDraft.reset();
+            }}
+          />
         </div>
       </div>
 
@@ -392,27 +525,6 @@ export const SourcesTab = memo(function SourcesTab({
         onConfirm={() => {
           setConfirmClearAll(false);
           void onClearIndex({});
-        }}
-      />
-
-      <ConfirmDialog
-        open={pendingDisableCard !== null}
-        title={
-          pendingDisableCard
-            ? t("echoes.sources.disableTitle", "停用来源「{name}」", { name: pendingDisableCard.title })
-            : undefined
-        }
-        text={t(
-          "echoes.sources.disableConfirmText",
-          "停用后仅在列表中隐藏并跳过索引，不修改或删除磁盘文件。确认停用？",
-        )}
-        confirmLabel={t("echoes.sources.disable", "停用来源")}
-        danger
-        onCancel={() => setPendingDisableCard(null)}
-        onConfirm={() => {
-          const target = pendingDisableCard;
-          setPendingDisableCard(null);
-          if (target) void toggleCardEnabled(target, false);
         }}
       />
 

@@ -3,22 +3,23 @@ import { tr } from "@hikoo-core/ai-weaver-ui";
 import {
   ActionMenu,
   Button,
-  CardSaveBar,
   ConfigSectionCard,
   ConfigSubTabPanel,
   ConfigSubTabs,
   DetailBar,
   EmptyState,
   Notice,
+  PageSaveBar,
   PropList,
-  SaveBoundaryPill,
   SessionTranscriptView,
   StatusBadge,
   TranscriptLayoutToggle,
   UserTagEditor,
+  deepEqualSlice,
+  usePageDraftState,
   usePaperToast,
-  useSectionCardState,
   useUiLocale,
+  type PageSaveBarDirtySection,
 } from "@hikoo-core/ai-weaver-ui/react";
 import { resolveAssistantRoleLabel } from "../../../src/session-display.js";
 import {
@@ -60,6 +61,15 @@ export interface SessionDetailPaneProps {
   onNoteDirtyChange?: (dirty: boolean) => void;
 }
 
+interface SessionMetaDraft {
+  note: string;
+  tags: string[];
+}
+
+function sameSessionMetaDraft(a: SessionMetaDraft, b: SessionMetaDraft): boolean {
+  return a.note.trim() === b.note.trim() && deepEqualSlice(a.tags, b.tags);
+}
+
 export const SessionDetailPane = memo(function SessionDetailPane({
   item,
   catalog,
@@ -91,18 +101,42 @@ export const SessionDetailPane = memo(function SessionDetailPane({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [subTab, setSubTab] = useState<SessionDetailSubTab>("transcript");
 
-  const noteCard = useSectionCardState(item.note ?? "", {
+  const serverMeta = useMemo<SessionMetaDraft>(
+    () => ({
+      note: item.note ?? "",
+      tags: [...item.tags],
+    }),
+    [item.note, item.tags],
+  );
+  const metaDraft = usePageDraftState(serverMeta, {
     entityKey: item.echoKey,
-    isEqual: (a, b) => a.trim() === b.trim(),
+    isEqual: sameSessionMetaDraft,
   });
-  const [savingNote, setSavingNote] = useState(false);
+  const [savingMeta, setSavingMeta] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const title = item.title?.trim() || item.nativeSessionId || item.echoKey;
-  const noteChanged = noteCard.dirty;
+  const noteChanged = metaDraft.draft.note.trim() !== metaDraft.baseline.note.trim();
+  const tagsChanged = !deepEqualSlice(metaDraft.draft.tags, metaDraft.baseline.tags);
+  const metaDirty = metaDraft.dirty;
+
+  const tagValidationError = useMemo(() => {
+    if (metaDraft.draft.tags.length > 32) {
+      return t("echoes.detail.tagsOverLimit", "最多保存 32 个标签，请先移除多余项。");
+    }
+    if (metaDraft.draft.tags.some((tag) => tag.length > 40)) {
+      return t("echoes.detail.tagsTooLong", "存在超过 40 字的标签，请先移除后再保存。");
+    }
+    return null;
+  }, [locale, metaDraft.draft.tags]);
 
   useEffect(() => {
-    onNoteDirtyChange?.(noteChanged);
-  }, [noteChanged, onNoteDirtyChange]);
+    setSaveError(null);
+  }, [item.echoKey, metaDraft.changeToken]);
+
+  useEffect(() => {
+    onNoteDirtyChange?.(metaDirty);
+  }, [metaDirty, onNoteDirtyChange]);
 
   useEffect(
     () => () => {
@@ -152,21 +186,47 @@ export const SessionDetailPane = memo(function SessionDetailPane({
   const metaBadgeCount = item.tags.length + (item.note?.trim() ? 1 : 0);
   const isWorkspaceSession = item.sourceKind === "workspace";
 
-  const submitNote = async () => {
-    const submittedNote = noteCard.draft;
+  const dirtySections = useMemo<PageSaveBarDirtySection[]>(() => {
+    const list: PageSaveBarDirtySection[] = [];
+    if (tagsChanged) {
+      list.push({
+        id: "tags",
+        label: t("echoes.detail.sectionTags", "我的标签"),
+        onJump: () => setSubTab("meta"),
+      });
+    }
+    if (noteChanged) {
+      list.push({
+        id: "note",
+        label: t("echoes.detail.sectionNote", "会话备注"),
+        onJump: () => setSubTab("meta"),
+      });
+    }
+    return list;
+  }, [locale, noteChanged, tagsChanged]);
+
+  const submitMeta = async () => {
+    if (savingMeta || tagValidationError) return;
+    const submitted: SessionMetaDraft = {
+      note: metaDraft.draft.note,
+      tags: [...metaDraft.draft.tags],
+    };
     const submittedKey = item.echoKey;
-    setSavingNote(true);
+    setSavingMeta(true);
+    setSaveError(null);
     try {
-      await onSaveMeta({ note: submittedNote });
-      noteCard.commit(submittedNote, submittedKey);
+      await onSaveMeta({ note: submitted.note, tags: submitted.tags });
+      metaDraft.commit(submitted, submittedKey);
     } catch (err) {
+      const msg = errorText(err);
+      setSaveError(msg);
       toast.push({
         tone: "error",
-        title: t("echoes.detail.noteSaveFail", "保存备注失败（可修改或直接重试）"),
-        text: errorText(err),
+        title: t("echoes.detail.metaSaveFail", "保存标签与备注失败（可修改或直接重试）"),
+        text: msg,
       });
     } finally {
-      setSavingNote(false);
+      setSavingMeta(false);
     }
   };
 
@@ -279,8 +339,8 @@ export const SessionDetailPane = memo(function SessionDetailPane({
             {
               id: "meta",
               label: t("echoes.detail.tabMeta", "信息与备注"),
-              dirty: noteChanged,
-              badge: !noteChanged && metaBadgeCount > 0 ? metaBadgeCount : undefined,
+              dirty: metaDirty,
+              badge: !metaDirty && metaBadgeCount > 0 ? metaBadgeCount : undefined,
             },
           ]}
         />
@@ -418,41 +478,44 @@ export const SessionDetailPane = memo(function SessionDetailPane({
           <div className="echoes-detail-cards">
             <ConfigSectionCard
               title={t("echoes.detail.metaTitle", "标签与备注")}
-              subtitle={t("echoes.detail.metaSub", "标签增删立即落盘本机；备注修改后点击下方「保存」生效。")}
-              dirty={noteChanged}
-              badge={<SaveBoundaryPill state={noteChanged ? "dirty" : "active"} />}
-              footActions={
-                <CardSaveBar
-                  dirty={noteChanged}
-                  saving={savingNote}
-                  changeToken={noteCard.changeToken}
-                  onSave={submitNote}
-                  onReset={() => {
-                    noteCard.reset();
-                  }}
-                />
-              }
+              subtitle={t("echoes.detail.metaSubUnified", "标签与备注改动统一由底部保存栏一并落盘本机，绝不改动原始会话文件。")}
+              dirty={metaDirty}
             >
               <div className="echoes-meta-grid">
                 <UserTagEditor
                   itemKey={item.echoKey}
-                  userTags={item.tags}
+                  userTags={metaDraft.draft.tags}
                   suggestions={allTags}
-                  onSave={(tags) => onSaveMeta({ tags })}
+                  onChange={(tags) => metaDraft.patchDraft({ tags })}
                 />
                 <div className="echoes-note-row">
                   <input
                     className="sp-input"
-                    value={noteCard.draft}
+                    value={metaDraft.draft.note}
                     placeholder={t("echoes.detail.notePh", "添加简短备注（便于后续检索）…")}
                     maxLength={1000}
-                    onChange={(e) => noteCard.setDraft(e.target.value)}
+                    onChange={(e) => metaDraft.patchDraft({ note: e.target.value })}
                   />
                 </div>
               </div>
             </ConfigSectionCard>
           </div>
         </ConfigSubTabPanel>
+
+        <PageSaveBar
+          mode="edit"
+          dirty={metaDirty}
+          saving={savingMeta}
+          canSave={!tagValidationError}
+          dirtySections={dirtySections}
+          errorText={tagValidationError ?? saveError}
+          changeToken={metaDraft.changeToken}
+          onSave={submitMeta}
+          onReset={() => {
+            setSaveError(null);
+            metaDraft.reset();
+          }}
+        />
       </div>
     </div>
   );

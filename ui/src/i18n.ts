@@ -92,10 +92,10 @@ const ECHOES_MESSAGES: MessageBundle = {
   "echoes.detail.notePh": { "zh-CN": "添加简短备注（便于后续检索）…", en: "Add a short note for future search…" },
   "echoes.detail.saveNote": { "zh-CN": "保存备注", en: "Save Note" },
   "echoes.detail.noteSaveFail": { "zh-CN": "保存备注失败（可修改或直接重试）", en: "Failed to save note (edit or retry)" },
-  "echoes.detail.noteDiscardTitle": { "zh-CN": "放弃未保存的会话备注？", en: "Discard unsaved session note?" },
-  "echoes.detail.noteDiscardText": { "zh-CN": "当前会话的备注修改尚未保存，切换会话后会丢失未保存的文字。", en: "Your note edits for this session haven't been saved yet. Switching sessions will discard them." },
+  "echoes.detail.noteDiscardTitle": { "zh-CN": "放弃未保存的标签与备注？", en: "Discard unsaved tags and note?" },
+  "echoes.detail.noteDiscardText": { "zh-CN": "当前会话的标签或备注修改尚未保存，切换会话后会丢失未保存改动。", en: "Your tag or note edits for this session haven't been saved yet. Switching sessions will discard them." },
   "echoes.detail.noteDiscardConfirm": { "zh-CN": "放弃并切换", en: "Discard & Switch" },
-  "echoes.detail.noteDiscardBackText": { "zh-CN": "当前会话的备注修改尚未保存，返回列表后会丢失未保存的文字。", en: "Your note edits for this session haven't been saved yet. Returning to the list will discard them." },
+  "echoes.detail.noteDiscardBackText": { "zh-CN": "当前会话的标签或备注修改尚未保存，返回列表后会丢失未保存改动。", en: "Your tag or note edits for this session haven't been saved yet. Returning to the list will discard them." },
   "echoes.detail.noteDiscardBackConfirm": { "zh-CN": "放弃并返回", en: "Discard & Go Back" },
   "echoes.gen.totalBadge": { "zh-CN": "共 {count} 代", en: "{count} gens" },
   "echoes.gen.switcherLabel": { "zh-CN": "会话世代", en: "Generation" },
@@ -275,6 +275,70 @@ const ECHOES_MESSAGES: MessageBundle = {
   "echoes.continue.handoffAction": {
     "zh-CN": "跨身份交接",
     en: "Cross-identity handoff",
+  },
+  "echoes.detail.metaSubUnified": {
+    "zh-CN": "标签与备注改动统一由底部保存栏一并落盘本机，绝不改动原始会话文件。",
+    en: "Tag and note edits are saved together via the bottom save bar locally without touching original session files.",
+  },
+  "echoes.detail.sectionTags": {
+    "zh-CN": "我的标签",
+    en: "My tags",
+  },
+  "echoes.detail.sectionNote": {
+    "zh-CN": "会话备注",
+    en: "Session note",
+  },
+  "echoes.detail.tagsOverLimit": {
+    "zh-CN": "最多保存 32 个标签，请先移除多余项。",
+    en: "At most 32 tags can be saved. Remove extra tags first.",
+  },
+  "echoes.detail.tagsTooLong": {
+    "zh-CN": "存在超过 40 字的标签，请先移除后再保存。",
+    en: "Some tags exceed 40 characters. Remove them before saving.",
+  },
+  "echoes.detail.metaSaveFail": {
+    "zh-CN": "保存标签与备注失败（可修改或直接重试）",
+    en: "Failed to save tags and note (edit or retry)",
+  },
+  "echoes.sources.cardSubUnified": {
+    "zh-CN": "调整采集来源开关后，点击底部保存栏统一落盘生效；仅只读扫描并建立本地检索索引，绝不改动原记录。",
+    en: "Adjust source toggles and save via the bottom bar. Read-only indexing never modifies original records.",
+  },
+  "echoes.sources.sectionGlobal": {
+    "zh-CN": "全局采集开关",
+    en: "Global source toggles",
+  },
+  "echoes.sources.sectionWorkspaces": {
+    "zh-CN": "工作区来源",
+    en: "Workspace sources",
+  },
+  "echoes.sources.sectionTargets": {
+    "zh-CN": "原生 CLI 来源",
+    en: "Native CLI sources",
+  },
+  "echoes.sources.discardTitle": {
+    "zh-CN": "放弃未保存的来源配置？",
+    en: "Discard unsaved source settings?",
+  },
+  "echoes.sources.discardText": {
+    "zh-CN": "来源管理页有尚未保存的采集开关改动，离开后将丢失这些未保存改动。",
+    en: "You have unsaved source toggle changes on this page. Leaving will discard them.",
+  },
+  "echoes.historian.standaloneIdSubUnified": {
+    "zh-CN": "独立窗口仅读写全局 L1 知识库；调整默认身份后请点击底部保存栏落盘，不覆盖其他全局策略。",
+    en: "Standalone mode only reads/writes the global L1 knowledge base. Save the default identity via the bottom bar without overwriting other global policies.",
+  },
+  "echoes.historian.standaloneIdShort": {
+    "zh-CN": "默认忆庭身份",
+    en: "Default Historian identity",
+  },
+  "echoes.historian.discardIdentityTitle": {
+    "zh-CN": "放弃未保存的默认忆庭身份？",
+    en: "Discard unsaved default Historian identity?",
+  },
+  "echoes.historian.discardIdentityText": {
+    "zh-CN": "默认忆庭身份修改尚未保存，离开后将恢复原设置。",
+    en: "Your default Historian identity change has not been saved and will be reverted if you leave.",
   },
 };
 
