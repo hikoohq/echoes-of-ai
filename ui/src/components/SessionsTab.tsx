@@ -38,7 +38,6 @@ import {
   type EchoSearchHit,
   type EchoSessionItem,
   type EchoWarning,
-  type NoticeMessage,
   type SourceKind,
 } from "../echoes-types.js";
 import { t } from "../i18n.js";
@@ -74,7 +73,6 @@ export interface SessionsTabProps {
   historyLoading: boolean;
   loadingMore: boolean;
   historyError: string | null;
-  detailNotice: NoticeMessage | null;
   desktopMode: ListDetailMode;
   onDesktopModeChange: (mode: ListDetailMode) => void;
   mobileView: "list" | "detail";
@@ -142,7 +140,6 @@ export const SessionsTab = memo(function SessionsTab({
   historyLoading,
   loadingMore,
   historyError,
-  detailNotice,
   desktopMode,
   onDesktopModeChange,
   mobileView,
@@ -733,7 +730,6 @@ export const SessionsTab = memo(function SessionsTab({
                   historyLoading={historyLoading}
                   loadingMore={loadingMore}
                   historyError={historyError}
-                  notice={detailNotice}
                   fullWidth={desktopMode === "detail"}
                   onToggleFullWidth={tier !== "mobile" ? handleToggleFullWidth : undefined}
                   generationBar={generationBar}

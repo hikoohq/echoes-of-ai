@@ -173,7 +173,6 @@ export function EchoesApp() {
   const [historyLoading, setHistoryLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
-  const [detailNotice, setDetailNotice] = useState<NoticeMessage | null>(null);
 
   const [desktopMode, setDesktopMode] = useState<ListDetailMode>("split");
   const [mobileView, setMobileView] = useState<"list" | "detail">("list");
@@ -217,6 +216,8 @@ export function EchoesApp() {
   selectedKeyRef.current = selectedKey;
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  const historyRef = useRef(history);
+  historyRef.current = history;
   const activeDistillJobIdRef = useRef(activeDistillJobId);
   activeDistillJobIdRef.current = activeDistillJobId;
   const activeTabRef = useRef(activeTab);
@@ -717,8 +718,14 @@ export function EchoesApp() {
         setHistory((prev) => mergeHistoryPage(prev, res, beforeId));
       } catch (err) {
         if (seq !== historySeqRef.current) return;
-        if (beforeId) setStatus(errorText(err), true);
-        else setHistoryError(errorText(err));
+        const msg = errorText(err);
+        const hasLoadedHistory = Boolean(historyRef.current && historyRef.current.echoKey === echoKey);
+        if (beforeId || hasLoadedHistory) {
+          setStatus(msg, true);
+          toast.push({ tone: "error", text: msg });
+        } else {
+          setHistoryError(msg);
+        }
       } finally {
         if (seq === historySeqRef.current) {
           setHistoryLoading(false);
@@ -726,7 +733,7 @@ export function EchoesApp() {
         }
       }
     },
-    [bridge, setStatus],
+    [bridge, setStatus, toast],
   );
 
   useUiEvent("throne.reconnected", () => {
@@ -743,15 +750,13 @@ export function EchoesApp() {
     setSelectedKey("");
     setHistory(null);
     setHistoryError(null);
-    setDetailNotice(null);
   }, []);
 
   const selectSession = useCallback(
-    (echoKey: string, options: { keepNotice?: boolean } = {}) => {
+    (echoKey: string) => {
       setSelectedKey(echoKey);
       setHistory(null);
       setHistoryError(null);
-      if (!options.keepNotice) setDetailNotice(null);
       setMobileView("detail");
       setDesktopMode((prev) => (prev === "list" ? "split" : prev));
       void loadHistory(echoKey);
@@ -823,29 +828,49 @@ export function EchoesApp() {
                 .trim(),
             )
             .filter(Boolean);
-          const preview = titles.slice(0, 3).join("、");
-          const sample = preview ? `（如：${preview}${failedCount > 3 ? ` 等 ${failedCount} 条` : ""}）` : "";
-          setStatus(
-            `已更新 ${res.synced} 条会话的搜索索引，另有 ${failedCount} 条会话暂时读不到${sample}，暂无法被搜索到。请确认这些会话在原应用中仍存在且有读取权限后，再点同步。`,
-            true,
+          const sep = locale === "en" ? ", " : "、";
+          const preview = titles.slice(0, 3).join(sep);
+          const sample = preview
+            ? failedCount > 3
+              ? t("echoes.sync.partialSampleMore", "（如：{preview} 等 {failed} 条）", { preview, failed: failedCount })
+              : t("echoes.sync.partialSample", "（如：{preview}）", { preview })
+            : "";
+          const msg = t(
+            "echoes.sync.partial",
+            "已更新 {synced} 条会话的搜索索引，另有 {failed} 条会话暂时读不到{sample}，暂无法被搜索到。请确认这些会话在原应用中仍存在且有读取权限后，再点同步。",
+            { synced: res.synced, failed: failedCount, sample },
           );
+          setStatus(msg, true);
+          toast.push({ tone: "error", text: msg, durationMs: 6000 });
         } else if (otherWarnings.length > 0) {
-          setStatus(`已更新 ${res.synced} 条会话的搜索索引（${otherWarnings[0].message}）。`, true);
+          const msg = t("echoes.sync.warning", "已更新 {synced} 条会话的搜索索引（{message}）。", {
+            synced: res.synced,
+            message: otherWarnings[0].message,
+          });
+          setStatus(msg, true);
+          toast.push({ tone: "warn", text: msg });
         } else {
-          setStatus(
-            `已更新 ${res.synced} 条会话的搜索索引${res.skipped ? `，跳过 ${res.skipped} 条` : ""}。`,
-          );
+          const msg = res.skipped
+            ? t("echoes.sync.doneSkipped", "已更新 {synced} 条会话的搜索索引，跳过 {skipped} 条。", {
+                synced: res.synced,
+                skipped: res.skipped,
+              })
+            : t("echoes.sync.done", "已更新 {synced} 条会话的搜索索引。", { synced: res.synced });
+          setStatus(msg);
+          toast.push({ tone: "ok", text: msg, sound: "knock" });
         }
         void loadSourcesStatus();
         void loadList();
         setSearchRev((r) => r + 1);
       } catch (err) {
-        setStatus(errorText(err), true);
+        const msg = errorText(err);
+        setStatus(msg, true);
+        toast.push({ tone: "error", text: msg });
       } finally {
         setSyncingScope(null);
       }
     },
-    [bridge, loadList, loadSourcesStatus, setStatus, syncingScope],
+    [bridge, loadList, loadSourcesStatus, locale, setStatus, syncingScope, toast],
   );
 
   const handleUpdateSources = useCallback(
@@ -854,17 +879,21 @@ export function EchoesApp() {
       setSavingSources(true);
       try {
         await bridge.invoke<EchoSourcesConfig>("echoes.sources.set", patch);
-        setStatus("来源配置已保存。");
+        const msg = t("echoes.sources.saved", "来源配置已保存。");
+        setStatus(msg);
+        toast.push({ tone: "ok", text: msg, sound: "knock" });
         await loadSourcesStatus();
         void loadList();
         if (filterQueryRef.current.trim()) setSearchRev((r) => r + 1);
       } catch (err) {
-        setStatus(errorText(err), true);
+        const msg = errorText(err);
+        setStatus(msg, true);
+        toast.push({ tone: "error", text: msg });
       } finally {
         setSavingSources(false);
       }
     },
-    [bridge, loadList, loadSourcesStatus, setStatus],
+    [bridge, loadList, loadSourcesStatus, setStatus, toast],
   );
 
   const handleToggleSource = useCallback(
@@ -891,17 +920,21 @@ export function EchoesApp() {
         }
         if (!patch) return;
         await bridge.invoke<EchoSourcesConfig>("echoes.sources.set", patch);
-        setStatus("来源配置已保存。");
+        const msg = t("echoes.sources.saved", "来源配置已保存。");
+        setStatus(msg);
+        toast.push({ tone: "ok", text: msg, sound: "knock" });
         await loadSourcesStatus();
         void loadList();
         if (filterQueryRef.current.trim()) setSearchRev((r) => r + 1);
       } catch (err) {
-        setStatus(errorText(err), true);
+        const msg = errorText(err);
+        setStatus(msg, true);
+        toast.push({ tone: "error", text: msg });
       } finally {
         setSavingSources(false);
       }
     },
-    [bridge, handleUpdateSources, loadList, loadSourcesStatus, setStatus],
+    [bridge, handleUpdateSources, loadList, loadSourcesStatus, setStatus, toast],
   );
 
   const handleClearIndex = useCallback(
@@ -909,26 +942,38 @@ export function EchoesApp() {
       if (!bridge) return;
       try {
         const res = await bridge.invoke<EchoIndexClearResponse>("echoes.index.clear", params);
-        setStatus(`已清缓存 ${res.cleared} 条（余 ${res.remaining}）`);
+        const msg = t("echoes.index.cleared", "已清缓存 {cleared} 条（余 {remaining}）", {
+          cleared: res.cleared,
+          remaining: res.remaining,
+        });
+        setStatus(msg);
+        toast.push({ tone: "ok", text: msg, sound: "knock" });
         await loadSourcesStatus();
         void loadList();
         setSearchRev((r) => r + 1);
       } catch (err) {
-        setStatus(errorText(err), true);
+        const msg = errorText(err);
+        setStatus(msg, true);
+        toast.push({ tone: "error", text: msg });
       }
     },
-    [bridge, loadList, loadSourcesStatus, setStatus],
+    [bridge, loadList, loadSourcesStatus, setStatus, toast],
   );
 
   const handleContinueItem = useCallback(
     (item: EchoSessionItem) => {
       if (item.sourceKind === "workspace") {
-        setDetailNotice({
+        toast.push({
           tone: "warn",
-          title: "成员会话需走跨身份交接",
-          text: "项目组成员会话不支持在回响中直接续接，请点击「跨身份交接…」开新会话，或在如AI所书中继续。",
+          title: t("echoes.continue.workspaceTitle", "成员会话需走跨身份交接"),
+          text: t("echoes.continue.workspaceText", "项目组成员会话不支持在回响中直接续接，请点击「跨身份交接…」开新会话，或在如AI所书中继续。"),
+          action: {
+            label: t("echoes.continue.handoffAction", "跨身份交接"),
+            onClick: () => setHandoffModal({ open: true, mode: "handoff", item }),
+          },
+          durationMs: 6000,
         });
-        selectSession(item.echoKey, { keepNotice: true });
+        selectSession(item.echoKey);
         return;
       }
       setHandoffModal({
@@ -937,7 +982,7 @@ export function EchoesApp() {
         item,
       });
     },
-    [selectSession],
+    [selectSession, toast],
   );
 
   const handleHandoffItem = useCallback((item: EchoSessionItem) => {
@@ -1188,7 +1233,9 @@ export function EchoesApp() {
           sound: "knock",
         });
       } catch (err) {
-        setStatus(errorText(err), true);
+        const msg = errorText(err);
+        setStatus(msg, true);
+        toast.push({ tone: "error", text: msg });
       } finally {
         setSavingDefaultIdentity(false);
       }
@@ -1378,10 +1425,12 @@ export function EchoesApp() {
         setActiveDistillJob(snap);
         setStatus("已取消本次忆庭提炼。");
       } catch (err) {
-        setStatus(errorText(err), true);
+        const msg = errorText(err);
+        setStatus(msg, true);
+        toast.push({ tone: "error", text: msg });
       }
     },
-    [bridge, setStatus],
+    [bridge, setStatus, toast],
   );
 
   const handleReadKnowledge = useCallback(
@@ -1503,7 +1552,6 @@ export function EchoesApp() {
         historyLoading={historyLoading}
         loadingMore={loadingMore}
         historyError={historyError}
-        detailNotice={detailNotice}
         desktopMode={desktopMode}
         onDesktopModeChange={setDesktopMode}
         mobileView={mobileView}
@@ -1532,7 +1580,6 @@ export function EchoesApp() {
       catalog,
       clearSelection,
       desktopMode,
-      detailNotice,
       filterState,
       handleContinueItem,
       handleResumeCliItem,
@@ -1853,7 +1900,13 @@ export function EchoesApp() {
         catalog={catalog}
         onClose={() => setHandoffModal((prev) => (prev ? { ...prev, open: false } : null))}
         onExited={() => setHandoffModal((prev) => (prev && !prev.open ? null : prev))}
-        onSwitchMode={(nextMode) => setHandoffModal((prev) => (prev ? { ...prev, mode: nextMode } : null))}
+        onSwitchMode={(nextMode, expectedEchoKey) =>
+          setHandoffModal((prev) =>
+            prev && prev.open && (!expectedEchoKey || prev.item.echoKey === expectedEchoKey)
+              ? { ...prev, mode: nextMode }
+              : prev,
+          )
+        }
         onPreview={(params) => bridge!.invoke<HandoffPreviewResponse>("echoes.handoff.preview", params)}
         onExecuteHandoff={async (params) => {
           const res = await bridge!.invoke<EchoTurnOutcome>("echoes.handoff.execute", params);
@@ -1866,7 +1919,6 @@ export function EchoesApp() {
               text: notice.text,
               ...(notice.tone === "ok" ? { sound: "stamp" as const } : {}),
             });
-            if (selectedKeyRef.current === handoffEchoKey) setDetailNotice(notice);
           }
           return res;
         }}
@@ -1883,7 +1935,6 @@ export function EchoesApp() {
               ...(notice.tone === "ok" ? { sound: "stamp" as const } : {}),
             });
             if (selectedKeyRef.current === params.echoKey) {
-              setDetailNotice(notice);
               const key = res.mode === "attached" && res.recordId ? `rec:${res.recordId}` : params.echoKey;
               const applySwitch = () => {
                 if (key !== params.echoKey && sourceKindFilter === "native") {
@@ -1923,9 +1974,6 @@ export function EchoesApp() {
             const guidance = `${base}。当前为独立窗口，请切回主窗「如AI所书 → 多身份工作台」打开继续对话。`;
             setStatus(guidance);
             toast.push({ tone: "ok", title: "接力线程已创建，请在主窗打开", text: guidance, sound: "stamp" });
-            if (selectedKeyRef.current === params.echoKey) {
-              setDetailNotice({ tone: "ok", title: "接力线程已创建，请在主窗打开", text: guidance });
-            }
           }
           return res;
         }}

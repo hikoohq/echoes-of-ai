@@ -232,6 +232,50 @@ const ECHOES_MESSAGES: MessageBundle = {
     "zh-CN": "已打开「{name}」原生桌面端主窗口（该桌面端暂不支持直接定位目录）。",
     en: "Opened \"{name}\" desktop main window (this app does not support opening a specific directory directly).",
   },
+  "echoes.sync.done": {
+    "zh-CN": "已更新 {synced} 条会话的搜索索引。",
+    en: "Updated search index for {synced} sessions.",
+  },
+  "echoes.sync.doneSkipped": {
+    "zh-CN": "已更新 {synced} 条会话的搜索索引，跳过 {skipped} 条。",
+    en: "Updated search index for {synced} sessions ({skipped} skipped).",
+  },
+  "echoes.sync.warning": {
+    "zh-CN": "已更新 {synced} 条会话的搜索索引（{message}）。",
+    en: "Updated search index for {synced} sessions ({message}).",
+  },
+  "echoes.sync.partial": {
+    "zh-CN": "已更新 {synced} 条会话的搜索索引，另有 {failed} 条会话暂时读不到{sample}，暂无法被搜索到。请确认这些会话在原应用中仍存在且有读取权限后，再点同步。",
+    en: "Updated search index for {synced} sessions, but {failed} could not be read{sample}. Check that they still exist and remain readable in the source app, then sync again.",
+  },
+  "echoes.sync.partialSample": {
+    "zh-CN": "（如：{preview}）",
+    en: " (e.g. {preview})",
+  },
+  "echoes.sync.partialSampleMore": {
+    "zh-CN": "（如：{preview} 等 {failed} 条）",
+    en: " (e.g. {preview}, {failed} total)",
+  },
+  "echoes.sources.saved": {
+    "zh-CN": "来源配置已保存。",
+    en: "Source settings saved.",
+  },
+  "echoes.index.cleared": {
+    "zh-CN": "已清缓存 {cleared} 条（余 {remaining}）",
+    en: "Cleared {cleared} cached entries ({remaining} remaining).",
+  },
+  "echoes.continue.workspaceTitle": {
+    "zh-CN": "成员会话需走跨身份交接",
+    en: "Workspace seat sessions require cross-identity handoff",
+  },
+  "echoes.continue.workspaceText": {
+    "zh-CN": "项目组成员会话不支持在回响中直接续接，请点击「跨身份交接…」开新会话，或在如AI所书中继续。",
+    en: "Group member sessions cannot be continued directly in Echoes. Start a cross-identity handoff or continue in As AI Has Written.",
+  },
+  "echoes.continue.handoffAction": {
+    "zh-CN": "跨身份交接",
+    en: "Cross-identity handoff",
+  },
 };
 
 i18n.register(ECHOES_MESSAGES);

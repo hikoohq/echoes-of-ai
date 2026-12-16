@@ -6,6 +6,7 @@ import {
   LightDialog,
   Notice,
   Select,
+  usePaperToast,
   useUiLocale,
   type HistorianTierOption,
   type IdentityOption,
@@ -55,13 +56,13 @@ export function EmbeddedDistillDrawer({
   onSubmitEnqueue,
 }: EmbeddedDistillDrawerProps) {
   const locale = useUiLocale();
+  const toast = usePaperToast();
   const fieldPrefix = useId();
   const [selectedTierKey, setSelectedTierKey] = useState("global:");
   const [overrideIdentityKey, setOverrideIdentityKey] = useState("");
   const [topic, setTopic] = useState("");
   const [instruction, setInstruction] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   const effectiveConfig = historianConfig?.effective?.config ?? historianConfig?.global;
   const effectiveMode = historianConfig?.effective?.mode ?? "inherit";
@@ -72,7 +73,6 @@ export function EmbeddedDistillDrawer({
     setOverrideIdentityKey("");
     setTopic("");
     setInstruction(effectiveConfig?.defaultInstruction ?? "");
-    setError(null);
   }, [effectiveConfig?.defaultInstruction, open, tiers]);
 
   const tierSelectOptions = useMemo<SelectOptionItem[]>(
@@ -101,7 +101,6 @@ export function EmbeddedDistillDrawer({
   const handleSubmit = useCallback(async () => {
     if (submitting || centerUnavailable || missingIdentity || !chosenTier) return;
     setSubmitting(true);
-    setError(null);
     try {
       const ref = overrideIdentityKey ? decodeIdentityKey(overrideIdentityKey) : null;
       await onSubmitEnqueue({
@@ -114,7 +113,7 @@ export function EmbeddedDistillDrawer({
         ...(instruction.trim() ? { instruction: instruction.trim() } : {}),
       });
     } catch (err) {
-      setError(errorText(err));
+      toast.push({ tone: "error", text: errorText(err) });
     } finally {
       setSubmitting(false);
     }
@@ -127,6 +126,7 @@ export function EmbeddedDistillDrawer({
     overrideIdentityKey,
     sharedWorkspaceId,
     submitting,
+    toast,
     topic,
   ]);
 
@@ -209,8 +209,6 @@ export function EmbeddedDistillDrawer({
             </Button>
           </div>
         )}
-
-        {error && <Notice tone="error" text={error} />}
 
         <Field label={t("echoes.enqueue.targetTier", "预期落盘层级")}>
           <Select

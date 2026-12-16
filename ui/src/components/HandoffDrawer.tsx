@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   Button,
   DirectoryPickerField,
@@ -7,9 +7,11 @@ import {
   Notice,
   PaperSelect,
   WorkspaceSelect,
+  focusFormField,
   isEmbeddedHash,
   readRecentWorkspaceIds,
   recordRecentWorkspace,
+  usePaperToast,
   type PaperSelectOption,
   type WorkspaceOption,
 } from "@hikoo-core/ai-weaver-ui/react";
@@ -33,7 +35,7 @@ export interface HandoffDrawerProps {
   catalog: EchoCatalogResponse;
   onClose: () => void;
   onExited?: () => void;
-  onSwitchMode: (mode: HandoffModalMode) => void;
+  onSwitchMode: (mode: HandoffModalMode, expectedEchoKey?: string) => void;
   onPreview: (params: { echoKey: string; maxTurns: number; includeTools: boolean; note?: string }) => Promise<HandoffPreviewResponse>;
   onExecuteHandoff: (params: {
     identity?: string;
@@ -118,6 +120,8 @@ export function HandoffDrawer({
   onContinueSession,
   onToRelay,
 }: HandoffDrawerProps) {
+  const toast = usePaperToast();
+  const fieldPrefix = useId();
   const [targetChoice, setTargetChoice] = useState("");
   const [workspaceId, setWorkspaceId] = useState("");
   const [cwd, setCwd] = useState("");
@@ -126,16 +130,37 @@ export function HandoffDrawer({
   const [note, setNote] = useState("");
   const [title, setTitle] = useState("");
   const [prompt, setPrompt] = useState("");
-  const [previewInfo, setPreviewInfo] = useState<string | null>(null);
   const [previewBusy, setPreviewBusy] = useState(false);
   const [submitBusy, setSubmitBusy] = useState(false);
-  const [error, setError] = useState<{ title?: string; text: string } | null>(null);
-  const [suggestHandoff, setSuggestHandoff] = useState(false);
+  const [submitAttempted, setSubmitAttempted] = useState(false);
 
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
   const lastInitKeyRef = useRef("");
   const previewSeqRef = useRef(0);
+  const switchToastIdRef = useRef<string | null>(null);
+  const editRevRef = useRef(0);
+  const contextRef = useRef({ open, echoKey: item?.echoKey ?? "", mode, editRev: 0 });
+  contextRef.current = { open, echoKey: item?.echoKey ?? "", mode, editRev: editRevRef.current };
+
+  const dismissSwitchToast = () => {
+    if (switchToastIdRef.current) {
+      toast.dismiss(switchToastIdRef.current);
+      switchToastIdRef.current = null;
+    }
+  };
+  const markEdited = () => {
+    editRevRef.current += 1;
+    contextRef.current.editRev = editRevRef.current;
+    dismissSwitchToast();
+  };
+
+  useEffect(() => {
+    dismissSwitchToast();
+    return () => {
+      dismissSwitchToast();
+    };
+  }, [open, item?.echoKey, mode]);
 
   const compatibleTargetId = mode === "continue-native" ? item?.targetId : undefined;
   const targetOptions = useMemo(
@@ -179,9 +204,7 @@ export function HandoffDrawer({
     setNote("");
     setTitle(item.title ? (mode === "relay" ? item.title : `交接：${item.title}`).slice(0, 120) : "");
     setPrompt("");
-    setPreviewInfo(null);
-    setError(null);
-    setSuggestHandoff(false);
+    setSubmitAttempted(false);
 
     const latestCatalog = catalogRef.current;
     const standaloneWorkspaces = latestCatalog.workspaces.filter((ws) => !ws.hasGroup);
@@ -220,38 +243,67 @@ export function HandoffDrawer({
     return {};
   };
 
+  const pushErrorToast = (payload: { title?: string; text: string }, allowSwitchHandoff = false) => {
+    const canSwitch = allowSwitchHandoff && mode !== "handoff" && mode !== "relay";
+    const capturedEchoKey = item.echoKey;
+    const capturedMode = mode;
+    const capturedEditRev = editRevRef.current;
+    if (canSwitch) dismissSwitchToast();
+    const id = toast.push({
+      tone: "error",
+      ...(payload.title ? { title: payload.title } : {}),
+      text: payload.text,
+      ...(canSwitch
+        ? {
+            action: {
+              label: "改用跨身份交接",
+              onClick: () => {
+                const cur = contextRef.current;
+                if (!cur.open || cur.echoKey !== capturedEchoKey || cur.mode !== capturedMode || cur.editRev !== capturedEditRev) {
+                  return;
+                }
+                switchToastIdRef.current = null;
+                onSwitchMode("handoff", capturedEchoKey);
+              },
+            },
+            durationMs: 6000,
+          }
+        : {}),
+    });
+    if (canSwitch && id) switchToastIdRef.current = id;
+  };
+
   const handlePreview = async () => {
     const seq = ++previewSeqRef.current;
     setPreviewBusy(true);
-    setError(null);
     try {
       const turns = Math.min(50, Math.max(1, Number(maxTurns) || 12));
       const res = await onPreview({ echoKey: item.echoKey, maxTurns: turns, includeTools, note: note.trim() || undefined });
       if (seq !== previewSeqRef.current) return;
       setPrompt(res.prompt);
       if (!cwd && res.suggestedCwd) setCwd(res.suggestedCwd);
-      setPreviewInfo(
-        `已生成预览（实际摘录 ${res.messageCount} 条消息${res.truncated ? "，更早或超长内容已按上限截断" : ""}），可按需修改后确认。`,
-      );
+      toast.push({
+        tone: "info",
+        text: `已生成预览（实际摘录 ${res.messageCount} 条消息${res.truncated ? "，更早或超长内容已按上限截断" : ""}），可按需修改后确认。`,
+      });
     } catch (err) {
       if (seq !== previewSeqRef.current) return;
-      setError({ text: errorText(err) });
+      pushErrorToast({ text: errorText(err) });
     } finally {
       if (seq === previewSeqRef.current) setPreviewBusy(false);
     }
   };
 
   const handleSubmit = async () => {
-    setError(null);
-    setSuggestHandoff(false);
-
+    setSubmitAttempted(true);
     if (mode === "relay") {
       if (!onToRelay) {
-        setError({ text: "当前未启用多身份接力工作台。" });
+        pushErrorToast({ text: "当前未启用多身份接力工作台。" });
         return;
       }
       if (!workspaceId) {
-        setError({ text: "请先选择一个已登记的工作区（可前往「友AI之馆」新建工作区）。" });
+        pushErrorToast({ text: "请先选择一个已登记的工作区（可前往「友AI之馆」新建工作区）。" });
+        focusFormField(`${fieldPrefix}-workspace`);
         return;
       }
       setSubmitBusy(true);
@@ -270,7 +322,7 @@ export function HandoffDrawer({
         recordRecentWorkspace(workspaceId);
         onClose();
       } catch (err) {
-        setError({ text: errorText(err) });
+        pushErrorToast({ text: errorText(err) });
       } finally {
         setSubmitBusy(false);
       }
@@ -279,21 +331,20 @@ export function HandoffDrawer({
 
     if (mode === "continue-standalone") {
       if (!prompt.trim()) {
-        setError({ text: "请输入要发往原独立会话的续接消息。" });
+        pushErrorToast({ text: "请输入要发往原独立会话的续接消息。" });
+        focusFormField(`${fieldPrefix}-prompt`);
         return;
       }
       setSubmitBusy(true);
       try {
         const res = await onContinueSession({ echoKey: item.echoKey, prompt: prompt.trim() });
         if (!res.complete && !res.started) {
-          setError(formatIncompleteFeedback(res));
-          setSuggestHandoff(true);
+          pushErrorToast(formatIncompleteFeedback(res), true);
           return;
         }
         onClose();
       } catch (err) {
-        setError({ title: "无法直接续接原独立会话", text: errorText(err) });
-        setSuggestHandoff(true);
+        pushErrorToast({ title: "无法直接续接原独立会话", text: errorText(err) }, true);
       } finally {
         setSubmitBusy(false);
       }
@@ -302,16 +353,26 @@ export function HandoffDrawer({
 
     const ref = parseTarget();
     if (!ref.identity && !ref.harness) {
-      setError({ text: mode === "continue-native" ? `未找到与 ${item.targetId} 兼容的 AI 引擎，跨引擎请改用「跨身份交接」。` : "请先选择目标身份或 AI 引擎。" });
-      if (mode === "continue-native") setSuggestHandoff(true);
+      pushErrorToast(
+        {
+          text:
+            mode === "continue-native"
+              ? `未找到与 ${item.targetId} 兼容的 AI 引擎，跨引擎请改用「跨身份交接」。`
+              : "请先选择目标身份或 AI 引擎。",
+        },
+        mode === "continue-native",
+      );
+      focusFormField(`${fieldPrefix}-target`);
       return;
     }
     if (!cwd.trim()) {
-      setError({ text: "请选择工作目录。" });
+      pushErrorToast({ text: "请选择工作目录。" });
+      focusFormField(`${fieldPrefix}-cwd`);
       return;
     }
     if (mode === "handoff" && !prompt.trim()) {
-      setError({ text: "请先生成或填写交接上下文提示词。" });
+      pushErrorToast({ text: "请先生成或填写交接上下文提示词。" });
+      focusFormField(`${fieldPrefix}-prompt`);
       return;
     }
 
@@ -332,13 +393,12 @@ export function HandoffDrawer({
               prompt: prompt.trim() || undefined,
             });
       if (!res.complete && !res.started) {
-        setError(formatIncompleteFeedback(res));
+        pushErrorToast(formatIncompleteFeedback(res));
         return;
       }
       onClose();
     } catch (err) {
-      setError({ text: errorText(err) });
-      if (mode === "continue-native") setSuggestHandoff(true);
+      pushErrorToast({ text: errorText(err) }, mode === "continue-native");
     } finally {
       setSubmitBusy(false);
     }
@@ -397,16 +457,6 @@ export function HandoffDrawer({
       }
     >
       <div className="echoes-drawer-form">
-        {error && <Notice tone="error" title={error.title} text={error.text} />}
-        {suggestHandoff && mode !== "handoff" && mode !== "relay" && (
-          <div>
-            <Button size="small" onClick={() => onSwitchMode("handoff")}>
-              改用跨身份交接开新会话
-            </Button>
-          </div>
-        )}
-        {previewInfo && <Notice tone="info" text={previewInfo} />}
-
         {mode === "relay" ? (
           <>
             <Notice
@@ -417,9 +467,17 @@ export function HandoffDrawer({
                   : "将自动摘录该会话近期上下文并写入所选工作区的多身份接力账本；当前为独立窗口，创建后请切回主窗「如AI所书 → 多身份工作台」继续对话。"
               }
             />
-            <Field label="目标工作区" required hint="多身份接力线程及其账本将归属此工作区目录">
+            <Field
+              label="目标工作区"
+              htmlFor={`${fieldPrefix}-workspace`}
+              required
+              reserveMessageSlot
+              hint="多身份接力线程及其账本将归属此工作区目录"
+              error={submitAttempted && !workspaceId ? "请先选择一个已登记的工作区。" : undefined}
+            >
               {workspaceOptions.length > 0 ? (
                 <WorkspaceSelect
+                  id={`${fieldPrefix}-workspace`}
                   aria-label="目标工作区"
                   options={workspaceOptions}
                   allWorkspaces={allWorkspaceOptions}
@@ -427,6 +485,7 @@ export function HandoffDrawer({
                   placeholder="请选择独立工作区"
                   emptyHint="暂无可用独立工作区（已绑定项目组的工作区不可用于多身份接力），请先新建独立工作区。"
                   onChange={(nextId) => {
+                    markEdited();
                     setWorkspaceId(nextId);
                     if (nextId) recordRecentWorkspace(nextId);
                   }}
@@ -486,13 +545,25 @@ export function HandoffDrawer({
               tone="info"
               text={`将按原独立记录（${item.recordId ?? item.nativeSessionId} · ${item.targetId}）发送续接消息；若原属主不符或安装已移除，可直接切换为跨身份交接。`}
             />
-            <Field label="续接消息" required hint="发送后将在后台续跑，稍后自动同步新回复">
+            <Field
+              label="续接消息"
+              htmlFor={`${fieldPrefix}-prompt`}
+              required
+              reserveMessageSlot
+              hint="发送后将在后台续跑，稍后自动同步新回复"
+              error={submitAttempted && !prompt.trim() ? "请输入要发往原独立会话的续接消息。" : undefined}
+            >
               <textarea
+                id={`${fieldPrefix}-prompt`}
                 className="sp-input echoes-textarea"
+                aria-invalid={submitAttempted && !prompt.trim() ? "true" : undefined}
                 rows={5}
                 value={prompt}
                 placeholder="输入要继续推进的指令…"
-                onChange={(e) => setPrompt(e.target.value)}
+                onChange={(e) => {
+                  markEdited();
+                  setPrompt(e.target.value);
+                }}
               />
             </Field>
           </>
@@ -500,18 +571,31 @@ export function HandoffDrawer({
           <>
             <Field
               label={mode === "continue-native" ? `兼容目标身份 / AI 引擎（仅限 ${item.targetId}）` : "目标身份 / AI 引擎"}
+              htmlFor={`${fieldPrefix}-target`}
               required
+              reserveMessageSlot
               hint={mode === "continue-native" ? "原生续接仅支持同引擎目标；如需切到其他引擎，请改用跨身份交接。" : undefined}
+              error={
+                submitAttempted && !targetChoice
+                  ? mode === "continue-native"
+                    ? `未找到与 ${item.targetId} 兼容的 AI 引擎。`
+                    : "请先选择目标身份或 AI 引擎。"
+                  : undefined
+              }
             >
               {targetOptions.length > 0 ? (
                 <PaperSelect
+                  id={`${fieldPrefix}-target`}
                   label="目标身份 / AI 引擎"
                   hideLabel
                   allowEmpty={false}
                   options={targetOptions}
                   values={targetChoice ? [targetChoice] : []}
                   placeholder="请选择本机原生引擎或自定义身份"
-                  onChange={(vals) => setTargetChoice(vals[0] ?? "")}
+                  onChange={(vals) => {
+                    markEdited();
+                    setTargetChoice(vals[0] ?? "");
+                  }}
                 />
               ) : (
                 <Notice
@@ -525,8 +609,24 @@ export function HandoffDrawer({
               )}
             </Field>
 
-            <Field label="工作目录" required hint="会话将在此工作目录启动">
-              <DirectoryPickerField value={cwd} onChange={setCwd} title="选择会话工作目录" />
+            <Field
+              label="工作目录"
+              htmlFor={`${fieldPrefix}-cwd`}
+              required
+              reserveMessageSlot
+              hint="会话将在此工作目录启动"
+              error={submitAttempted && !cwd.trim() ? "请选择工作目录。" : undefined}
+            >
+              <DirectoryPickerField
+                id={`${fieldPrefix}-cwd`}
+                value={cwd}
+                onChange={(nextCwd) => {
+                  markEdited();
+                  setCwd(nextCwd);
+                }}
+                invalid={Boolean(submitAttempted && !cwd.trim())}
+                title="选择会话工作目录"
+              />
             </Field>
 
             {mode === "handoff" ? (
@@ -568,13 +668,24 @@ export function HandoffDrawer({
                     生成交接预览
                   </Button>
                 </div>
-                <Field label="交接正文预览（可编辑）" required>
+                <Field
+                  label="交接正文预览（可编辑）"
+                  htmlFor={`${fieldPrefix}-prompt`}
+                  required
+                  reserveMessageSlot
+                  error={submitAttempted && !prompt.trim() ? "请先生成或填写交接上下文提示词。" : undefined}
+                >
                   <textarea
+                    id={`${fieldPrefix}-prompt`}
                     className="sp-input echoes-textarea"
+                    aria-invalid={submitAttempted && !prompt.trim() ? "true" : undefined}
                     rows={9}
                     value={prompt}
                     placeholder="点击上方「生成交接预览」，确认无误后再提交…"
-                    onChange={(e) => setPrompt(e.target.value)}
+                    onChange={(e) => {
+                  markEdited();
+                  setPrompt(e.target.value);
+                }}
                   />
                 </Field>
               </>
@@ -585,7 +696,10 @@ export function HandoffDrawer({
                   rows={4}
                   value={prompt}
                   placeholder="可选：直接发一条续接指令…"
-                  onChange={(e) => setPrompt(e.target.value)}
+                  onChange={(e) => {
+                  markEdited();
+                  setPrompt(e.target.value);
+                }}
                 />
               </Field>
             )}

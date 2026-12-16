@@ -16,6 +16,7 @@ import {
   StatusBadge,
   TranscriptLayoutToggle,
   UserTagEditor,
+  usePaperToast,
   useSectionCardState,
   useUiLocale,
 } from "@hikoo-core/ai-weaver-ui/react";
@@ -28,7 +29,6 @@ import {
   type EchoCatalogResponse,
   type EchoHistoryResponse,
   type EchoSessionItem,
-  type NoticeMessage,
 } from "../echoes-types.js";
 import { t } from "../i18n.js";
 
@@ -44,7 +44,6 @@ export interface SessionDetailPaneProps {
   historyLoading: boolean;
   loadingMore: boolean;
   historyError: string | null;
-  notice: NoticeMessage | null;
   fullWidth?: boolean;
   onToggleFullWidth?: () => void;
   generationBar?: ReactNode;
@@ -71,7 +70,6 @@ export const SessionDetailPane = memo(function SessionDetailPane({
   historyLoading,
   loadingMore,
   historyError,
-  notice,
   fullWidth = false,
   onToggleFullWidth,
   generationBar,
@@ -88,6 +86,7 @@ export const SessionDetailPane = memo(function SessionDetailPane({
   onNoteDirtyChange,
 }: SessionDetailPaneProps) {
   const locale = useUiLocale();
+  const toast = usePaperToast();
   const idPrefix = useId();
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [subTab, setSubTab] = useState<SessionDetailSubTab>("transcript");
@@ -97,7 +96,6 @@ export const SessionDetailPane = memo(function SessionDetailPane({
     isEqual: (a, b) => a.trim() === b.trim(),
   });
   const [savingNote, setSavingNote] = useState(false);
-  const [noteError, setNoteError] = useState<string | null>(null);
 
   const title = item.title?.trim() || item.nativeSessionId || item.echoKey;
   const noteChanged = noteCard.dirty;
@@ -158,12 +156,15 @@ export const SessionDetailPane = memo(function SessionDetailPane({
     const submittedNote = noteCard.draft;
     const submittedKey = item.echoKey;
     setSavingNote(true);
-    setNoteError(null);
     try {
       await onSaveMeta({ note: submittedNote });
       noteCard.commit(submittedNote, submittedKey);
     } catch (err) {
-      setNoteError(errorText(err));
+      toast.push({
+        tone: "error",
+        title: t("echoes.detail.noteSaveFail", "保存备注失败（可修改或直接重试）"),
+        text: errorText(err),
+      });
     } finally {
       setSavingNote(false);
     }
@@ -321,12 +322,6 @@ export const SessionDetailPane = memo(function SessionDetailPane({
           </div>
         )}
 
-        {notice && (
-          <div className="echoes-detail-notices">
-            <Notice tone={notice.tone} title={notice.title} text={notice.text} />
-          </div>
-        )}
-
         <ConfigSubTabPanel
           id="transcript"
           activeValue={subTab}
@@ -335,7 +330,7 @@ export const SessionDetailPane = memo(function SessionDetailPane({
           className="echoes-transcript-panel"
         >
           <div className="echoes-transcript-stage" data-echoes-transcript-stage="">
-            {historyError ? (
+            {historyError && !activeHistory ? (
               <Notice
                 tone="warn"
                 title={t("echoes.detail.historyErrTitle", "暂时无法读取会话正文")}
@@ -434,7 +429,6 @@ export const SessionDetailPane = memo(function SessionDetailPane({
                   onSave={submitNote}
                   onReset={() => {
                     noteCard.reset();
-                    setNoteError(null);
                   }}
                 />
               }
@@ -455,13 +449,6 @@ export const SessionDetailPane = memo(function SessionDetailPane({
                     onChange={(e) => noteCard.setDraft(e.target.value)}
                   />
                 </div>
-                {noteError && (
-                  <Notice
-                    tone="error"
-                    title={t("echoes.detail.noteSaveFail", "保存备注失败（可修改或直接重试）")}
-                    text={noteError}
-                  />
-                )}
               </div>
             </ConfigSectionCard>
           </div>
