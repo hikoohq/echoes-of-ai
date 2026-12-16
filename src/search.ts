@@ -155,6 +155,7 @@ export function rankSearchHits(params: {
       ...(item.relayThreadId ? { relayThreadId: item.relayThreadId } : {}),
       targetId: item.targetId,
       ...(item.title ? { title: item.title } : {}),
+      ...(item.note ? { note: item.note } : {}),
       tags: item.tags,
       snippet,
       matchField,

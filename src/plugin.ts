@@ -39,8 +39,11 @@ export const createEchoesOfAiPlugin = (
   { historianMode }: { historianMode?: HistorianFeatureMode } = {},
 ): PluginModule => definePlugin(PLUGIN_MANIFEST, (context, kit) => {
   const homeDir = resolveHikooHome(context.homeDir);
-  const store = new EchoesStore(homeDir, (id, tags) =>
-    context.host.callCapability<string[]>("hikoo.core", "tags.set", { kind: "session", id, tags }, { pluginId: "vortex.core" }));
+  const store = new EchoesStore(
+    homeDir,
+    (id, tags) => context.host.callCapability<string[]>("hikoo.core", "tags.set", { kind: "session", id, tags }, { pluginId: "vortex.core" }),
+    context.logger,
+  );
   const archive = new EchoesArchive(homeDir, context.host, store);
   const historian = new EchoesHistorian(archive, event => kit.events.emit("changed", event), historianMode);
   const write = <T>(operation: () => Promise<T>) => kit.queue.run("archive", operation);

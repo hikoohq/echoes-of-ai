@@ -211,11 +211,15 @@ export const SessionDetailPane = memo(function SessionDetailPane({
       note: metaDraft.draft.note,
       tags: [...metaDraft.draft.tags],
     };
+    const patch: { note?: string; tags?: string[] } = {};
+    if (noteChanged) patch.note = submitted.note;
+    if (tagsChanged) patch.tags = submitted.tags;
+    if (patch.note === undefined && patch.tags === undefined) return;
     const submittedKey = item.echoKey;
     setSavingMeta(true);
     setSaveError(null);
     try {
-      await onSaveMeta({ note: submitted.note, tags: submitted.tags });
+      await onSaveMeta(patch);
       metaDraft.commit(submitted, submittedKey);
     } catch (err) {
       const msg = errorText(err);

@@ -340,6 +340,34 @@ const ECHOES_MESSAGES: MessageBundle = {
     "zh-CN": "默认忆庭身份修改尚未保存，离开后将恢复原设置。",
     en: "Your default Historian identity change has not been saved and will be reverted if you leave.",
   },
+  "echoes.detail.noteDiscardTabText": {
+    "zh-CN": "当前会话的标签或备注修改尚未保存，切换页签后会丢失未保存改动。",
+    en: "Your tag or note edits for this session haven't been saved yet. Switching tabs will discard them.",
+  },
+  "echoes.sources.loadErrTitle": {
+    "zh-CN": "读取来源配置失败",
+    en: "Failed to load source settings",
+  },
+  "echoes.sources.loadingTitle": {
+    "zh-CN": "正在读取来源配置…",
+    en: "Loading source settings…",
+  },
+  "echoes.sources.loadingText": {
+    "zh-CN": "配置加载完成前暂不可修改采集开关或提交保存。",
+    en: "Source toggles and saving remain disabled until the current configuration finishes loading.",
+  },
+  "echoes.sources.pendingEnable": {
+    "zh-CN": "待保存·启用",
+    en: "Pending · Enable",
+  },
+  "echoes.sources.pendingDisable": {
+    "zh-CN": "待保存·停用",
+    en: "Pending · Disable",
+  },
+  "echoes.sources.saveBeforeSync": {
+    "zh-CN": "请先点击底部「保存」使启用生效后再同步",
+    en: "Save changes in the bottom bar before syncing this source",
+  },
 };
 
 i18n.register(ECHOES_MESSAGES);

@@ -256,6 +256,7 @@ export interface EchoSearchHit {
   relayThreadId?: string;
   targetId: string;
   title?: string;
+  note?: string;
   tags: string[];
   snippet: string;
   matchField: "title" | "tag" | "note" | "content";

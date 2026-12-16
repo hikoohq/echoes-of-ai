@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { failedPrecondition, isVortexError, type UserTagsStoreFile } from "@hikoo-core/ai-law-contracts";
+import { isVortexError, type PluginLogger, type UserTagsStoreFile } from "@hikoo-core/ai-law-contracts";
 import { normalizeUserTags, readUserTagsFile, resolveResourceUserTags, userTagKey, userTagsPath } from "@hikoo-core/ai-scroll-spec";
 import { readJsonValidated, hikooIdSchema, writeJsonAtomic, writeJsonValidated, z } from "@hikoo-core/ai-tide-core";
 import {
@@ -86,7 +86,11 @@ export class EchoesStore {
   private readonly metaFile: string;
   private readonly indexFile: string;
 
-  constructor(private readonly homeDir: string, private readonly writeTags: (echoKey: string, tags: string[]) => Promise<string[]>) {
+  constructor(
+    private readonly homeDir: string,
+    private readonly writeTags: (echoKey: string, tags: string[]) => Promise<string[]>,
+    private readonly logger: Pick<PluginLogger, "warn"> = console,
+  ) {
     this.dir = join(homeDir, "echoes");
     this.sourcesFile = join(this.dir, "sources.json");
     this.metaFile = join(this.dir, "meta.json");
@@ -157,8 +161,8 @@ export class EchoesStore {
         try {
           if (previous) await writeJsonValidated(this.metaFile, storedMetaSchema, previous);
           else await rm(this.metaFile, { force: true });
-        } catch {
-          throw failedPrecondition("会话信息保存失败，无法恢复先前的备注。", { code: "ECHO_META_RESTORE_FAILED" });
+        } catch (rollback) {
+          this.logger.warn("Could not restore the session note after a failed save.", { echoKey, error: String(rollback) });
         }
       }
       throw error;

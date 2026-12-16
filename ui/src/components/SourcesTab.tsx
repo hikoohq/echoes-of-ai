@@ -42,6 +42,8 @@ export interface SourceCardTarget {
   targetId?: string;
   enabled: boolean;
   effectiveEnabled: boolean;
+  savedEffectiveEnabled: boolean;
+  pendingToggle: boolean;
   globalNativeOff?: boolean;
   indexedCount: number;
   lastIndexedAt?: string;
@@ -51,6 +53,9 @@ export type SourcesDraft = Omit<EchoSourcesConfig, "specVersion">;
 
 export interface SourcesTabProps {
   status: EchoSourcesStatusResponse;
+  loaded?: boolean;
+  loadError?: string | null;
+  onRetryLoad?: () => void;
   syncingScope: string | null;
   savingSources: boolean;
   onSaveSources: (next: SourcesDraft) => Promise<void>;
@@ -76,6 +81,9 @@ function normalizeIdList(list: readonly string[]): string[] {
 
 export const SourcesTab = memo(function SourcesTab({
   status,
+  loaded = true,
+  loadError = null,
+  onRetryLoad,
   syncingScope,
   savingSources,
   onSaveSources,
@@ -108,7 +116,7 @@ export const SourcesTab = memo(function SourcesTab({
     ],
   );
   const sourcesDraft = usePageDraftState(serverDraft, {
-    entityKey: "echoes-sources",
+    entityKey: loaded ? "echoes-sources" : "echoes-sources-loading",
     isEqual: deepEqualSlice,
   });
 
@@ -117,8 +125,8 @@ export const SourcesTab = memo(function SourcesTab({
   }, [sourcesDraft.changeToken]);
 
   useEffect(() => {
-    onDirtyChange?.(sourcesDraft.dirty);
-  }, [onDirtyChange, sourcesDraft.dirty]);
+    onDirtyChange?.(loaded && sourcesDraft.dirty);
+  }, [loaded, onDirtyChange, sourcesDraft.dirty]);
 
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
@@ -130,9 +138,19 @@ export const SourcesTab = memo(function SourcesTab({
     () => new Set(sourcesDraft.draft.disabledTargets),
     [sourcesDraft.draft.disabledTargets],
   );
+  const savedDisabledWsSet = useMemo(
+    () => new Set(sourcesDraft.baseline.disabledWorkspaces),
+    [sourcesDraft.baseline.disabledWorkspaces],
+  );
+  const savedDisabledTargetSet = useMemo(
+    () => new Set(sourcesDraft.baseline.disabledTargets),
+    [sourcesDraft.baseline.disabledTargets],
+  );
 
   const cards = useMemo<SourceCardTarget[]>(() => {
     const { includeStandalone, includeNative } = sourcesDraft.draft;
+    const savedIncludeStandalone = sourcesDraft.baseline.includeStandalone;
+    const savedIncludeNative = sourcesDraft.baseline.includeNative;
     const list: SourceCardTarget[] = [
       {
         key: "standalone",
@@ -142,11 +160,14 @@ export const SourcesTab = memo(function SourcesTab({
         meta: t("echoes.sources.standaloneMeta", "Hikoo 独立记录"),
         enabled: includeStandalone,
         effectiveEnabled: includeStandalone,
+        savedEffectiveEnabled: savedIncludeStandalone,
+        pendingToggle: includeStandalone !== savedIncludeStandalone,
         indexedCount: status.standalone.indexedCount,
         lastIndexedAt: status.standalone.lastIndexedAt,
       },
       ...status.workspaces.map((ws) => {
         const enabled = !disabledWsSet.has(ws.id);
+        const savedEnabled = !savedDisabledWsSet.has(ws.id);
         return {
           key: `ws:${ws.id}`,
           kind: "workspace" as const,
@@ -156,12 +177,17 @@ export const SourcesTab = memo(function SourcesTab({
           workspaceId: ws.id,
           enabled,
           effectiveEnabled: enabled,
+          savedEffectiveEnabled: savedEnabled,
+          pendingToggle: enabled !== savedEnabled,
           indexedCount: ws.indexedCount,
           lastIndexedAt: ws.lastIndexedAt,
         };
       }),
       ...status.targets.map((target) => {
         const enabled = !disabledTargetSet.has(target.targetId);
+        const savedEnabled = !savedDisabledTargetSet.has(target.targetId);
+        const effectiveEnabled = includeNative && enabled;
+        const savedEffectiveEnabled = savedIncludeNative && savedEnabled;
         return {
           key: `target:${target.targetId}`,
           kind: "native" as const,
@@ -176,7 +202,9 @@ export const SourcesTab = memo(function SourcesTab({
               : t("echoes.sources.nativeMetaCache", "原生 CLI · 残留缓存"),
           targetId: target.targetId,
           enabled,
-          effectiveEnabled: includeNative && enabled,
+          effectiveEnabled,
+          savedEffectiveEnabled,
+          pendingToggle: enabled !== savedEnabled || effectiveEnabled !== savedEffectiveEnabled,
           globalNativeOff: !includeNative,
           indexedCount: target.indexedCount,
           lastIndexedAt: target.lastIndexedAt,
@@ -184,7 +212,19 @@ export const SourcesTab = memo(function SourcesTab({
       }),
     ];
     return list;
-  }, [disabledTargetSet, disabledWsSet, locale, sourcesDraft.draft, status.standalone, status.targets, status.workspaces]);
+  }, [
+    disabledTargetSet,
+    disabledWsSet,
+    locale,
+    savedDisabledTargetSet,
+    savedDisabledWsSet,
+    sourcesDraft.baseline.includeNative,
+    sourcesDraft.baseline.includeStandalone,
+    sourcesDraft.draft,
+    status.standalone,
+    status.targets,
+    status.workspaces,
+  ]);
 
   const filterFields = useMemo<FilterField[]>(
     () => [
@@ -281,7 +321,7 @@ export const SourcesTab = memo(function SourcesTab({
   }, [locale, sourcesDraft.baseline, sourcesDraft.draft]);
 
   const handleSave = async () => {
-    if (savingSources || !sourcesDraft.dirty) return;
+    if (!loaded || savingSources || !sourcesDraft.dirty) return;
     const submitted: SourcesDraft = {
       includeStandalone: sourcesDraft.draft.includeStandalone,
       includeNative: sourcesDraft.draft.includeNative,
@@ -299,11 +339,24 @@ export const SourcesTab = memo(function SourcesTab({
 
   const buildCard = (card: SourceCardTarget): WorkbenchCardProps => {
     const isSyncing = syncingScope === card.key;
-    const statusBadge = !card.enabled
-      ? { tone: "idle" as const, label: t("echoes.filter.disabled", "已停用") }
-      : card.globalNativeOff
-        ? { tone: "waiting" as const, label: t("echoes.filter.disabled", "已停用") }
-        : { tone: "ok" as const, label: t("echoes.filter.enabled", "已启用") };
+    const statusBadge = card.pendingToggle
+      ? {
+          tone: "waiting" as const,
+          label: card.effectiveEnabled
+            ? t("echoes.sources.pendingEnable", "待保存·启用")
+            : t("echoes.sources.pendingDisable", "待保存·停用"),
+        }
+      : !card.enabled
+        ? { tone: "idle" as const, label: t("echoes.filter.disabled", "已停用") }
+        : card.globalNativeOff
+          ? { tone: "waiting" as const, label: t("echoes.filter.disabled", "已停用") }
+          : { tone: "ok" as const, label: t("echoes.filter.enabled", "已启用") };
+    const syncDisabled = !loaded || !card.savedEffectiveEnabled || syncingScope !== null;
+    const syncTitle = !loaded
+      ? t("echoes.sources.loadingTitle", "正在读取来源配置…")
+      : !card.savedEffectiveEnabled && card.effectiveEnabled
+        ? t("echoes.sources.saveBeforeSync", "请先点击底部「保存」使启用生效后再同步")
+        : undefined;
 
     return {
       title: card.title,
@@ -332,9 +385,11 @@ export const SourcesTab = memo(function SourcesTab({
             variant="quiet"
             className="echoes-source-sync-btn"
             data-action="sync-source"
-            disabled={!card.effectiveEnabled || syncingScope !== null}
+            disabled={syncDisabled}
+            title={syncTitle}
             onClick={(event) => {
               event.stopPropagation();
+              if (syncDisabled) return;
               void onSyncScope({
                 scopeKey: card.key,
                 ...(card.workspaceId ? { workspaceId: card.workspaceId } : {}),
@@ -354,13 +409,13 @@ export const SourcesTab = memo(function SourcesTab({
                 ? {
                     id: "disable",
                     label: t("echoes.sources.disable", "停用来源"),
-                    disabled: savingSources,
+                    disabled: !loaded || savingSources,
                     onSelect: () => toggleCardEnabled(card, false),
                   }
                 : {
                     id: "enable",
                     label: t("echoes.sources.enable", "启用来源"),
-                    disabled: savingSources,
+                    disabled: !loaded || savingSources,
                     onSelect: () => toggleCardEnabled(card, true),
                   },
               {
@@ -382,6 +437,33 @@ export const SourcesTab = memo(function SourcesTab({
     <div className="echoes-tab-body">
       <div className="echoes-sources-scroll">
         <div className="echoes-sources-surface">
+          {!loaded && loadError && (
+            <div className="echoes-sources-notice">
+              <Notice
+                tone="error"
+                title={t("echoes.sources.loadErrTitle", "读取来源配置失败")}
+                text={loadError}
+                actions={
+                  onRetryLoad ? (
+                    <Button size="small" onClick={onRetryLoad}>
+                      {t("echoes.detail.retry", "重试")}
+                    </Button>
+                  ) : undefined
+                }
+              />
+            </div>
+          )}
+
+          {!loaded && !loadError && (
+            <div className="echoes-sources-notice">
+              <Notice
+                tone="info"
+                title={t("echoes.sources.loadingTitle", "正在读取来源配置…")}
+                text={t("echoes.sources.loadingText", "配置加载完成前暂不可修改采集开关或提交保存。")}
+              />
+            </div>
+          )}
+
           {status.index.corruptWarning && (
             <div className="echoes-sources-notice">
               <Notice tone="warn" title="本地全文索引异常" text={status.index.corruptWarning.message} />
@@ -392,14 +474,14 @@ export const SourcesTab = memo(function SourcesTab({
             <ConfigSectionCard
               title={t("echoes.sources.cardTitle", "索引与采集范围")}
               subtitle={t("echoes.sources.cardSubUnified", "调整采集来源开关后，点击底部保存栏统一落盘生效；仅只读扫描并建立本地检索索引，绝不改动原记录。")}
-              dirty={sourcesDraft.dirty}
+              dirty={loaded && sourcesDraft.dirty}
               actions={
                 <>
                   <Button
                     size="small"
                     variant="primary"
                     busy={syncingScope === "all"}
-                    disabled={syncingScope !== null && syncingScope !== "all"}
+                    disabled={!loaded || (syncingScope !== null && syncingScope !== "all")}
                     onClick={() => void onSyncScope({ scopeKey: "all" })}
                   >
                     {t("echoes.sources.syncAll", "全量同步索引")}
@@ -407,7 +489,7 @@ export const SourcesTab = memo(function SourcesTab({
                   <Button
                     size="small"
                     busy={syncingScope === "force"}
-                    disabled={syncingScope !== null && syncingScope !== "force"}
+                    disabled={!loaded || (syncingScope !== null && syncingScope !== "force")}
                     onClick={() => void onSyncScope({ scopeKey: "force", force: true })}
                   >
                     {t("echoes.sources.forceRebuild", "强制重建索引")}
@@ -442,8 +524,11 @@ export const SourcesTab = memo(function SourcesTab({
                   <input
                     type="checkbox"
                     checked={sourcesDraft.draft.includeStandalone}
-                    disabled={savingSources}
-                    onChange={(e) => sourcesDraft.patchDraft({ includeStandalone: e.target.checked })}
+                    disabled={!loaded || savingSources}
+                    onChange={(e) => {
+                      if (!loaded) return;
+                      sourcesDraft.patchDraft({ includeStandalone: e.target.checked });
+                    }}
                   />
                   <span>{t("echoes.sources.includeStandalone", "包含独立会话")}</span>
                 </label>
@@ -451,8 +536,11 @@ export const SourcesTab = memo(function SourcesTab({
                   <input
                     type="checkbox"
                     checked={sourcesDraft.draft.includeNative}
-                    disabled={savingSources}
-                    onChange={(e) => sourcesDraft.patchDraft({ includeNative: e.target.checked })}
+                    disabled={!loaded || savingSources}
+                    onChange={(e) => {
+                      if (!loaded) return;
+                      sourcesDraft.patchDraft({ includeNative: e.target.checked });
+                    }}
                   />
                   <span>{t("echoes.sources.includeNative", "扫描原生 CLI 历史")}</span>
                 </label>
@@ -501,9 +589,10 @@ export const SourcesTab = memo(function SourcesTab({
 
           <PageSaveBar
             mode="edit"
-            dirty={sourcesDraft.dirty}
+            dirty={loaded && sourcesDraft.dirty}
             saving={savingSources}
-            dirtySections={dirtySections}
+            canSave={loaded && !savingSources}
+            dirtySections={loaded ? dirtySections : []}
             errorText={saveError}
             changeToken={sourcesDraft.changeToken}
             onSave={handleSave}

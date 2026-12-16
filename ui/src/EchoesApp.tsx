@@ -163,6 +163,7 @@ export function EchoesApp() {
   const [warnings, setWarnings] = useState<EchoWarning[]>([]);
   const [sourcesStatus, setSourcesStatus] = useState<EchoSourcesStatusResponse>(DEFAULT_SOURCES_STATUS);
   const [sourcesLoaded, setSourcesLoaded] = useState(false);
+  const [sourcesLoadError, setSourcesLoadError] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<EchoCatalogResponse>(DEFAULT_CATALOG);
 
   const [filterState, setFilterState] = useState<FilterState>(EMPTY_FILTER_STATE);
@@ -248,6 +249,9 @@ export function EchoesApp() {
 
   const noteDirtyRef = useRef(false);
   const sourcesEditDirtyRef = useRef(false);
+  const defaultIdentityDirtyRef = useRef(false);
+  const resetDefaultIdentityRef = useRef<() => void>(() => {});
+  const [sessionResetSeq, setSessionResetSeq] = useState(0);
   const [sourcesResetSeq, setSourcesResetSeq] = useState(0);
   const [pendingNoteConfirm, setPendingNoteConfirm] = useState<{
     title?: string;
@@ -262,6 +266,49 @@ export function EchoesApp() {
 
   const handleSourcesDirtyChange = useCallback((dirty: boolean) => {
     sourcesEditDirtyRef.current = dirty;
+  }, []);
+
+  const guardCurrentTabLeave = useCallback((action: () => void) => {
+    const currentTab = activeTabRef.current;
+    if (currentTab === "sessions" && noteDirtyRef.current) {
+      setPendingNoteConfirm({
+        title: t("echoes.detail.noteDiscardTitle", "放弃未保存的标签与备注？"),
+        text: t("echoes.detail.noteDiscardTabText", "当前会话的标签或备注修改尚未保存，切换页签后会丢失未保存改动。"),
+        confirmLabel: t("echoes.detail.noteDiscardConfirm", "放弃并切换"),
+        onConfirm: () => {
+          noteDirtyRef.current = false;
+          setSessionResetSeq((n) => n + 1);
+          action();
+        },
+      });
+      return;
+    }
+    if (currentTab === "sources" && sourcesEditDirtyRef.current) {
+      setPendingNoteConfirm({
+        title: t("echoes.sources.discardTitle", "放弃未保存的来源配置？"),
+        text: t("echoes.sources.discardText", "来源管理页有尚未保存的采集开关改动，离开后将丢失这些未保存改动。"),
+        confirmLabel: t("echoes.detail.noteDiscardConfirm", "放弃并切换"),
+        onConfirm: () => {
+          sourcesEditDirtyRef.current = false;
+          setSourcesResetSeq((n) => n + 1);
+          action();
+        },
+      });
+      return;
+    }
+    if (currentTab === "knowledge" && defaultIdentityDirtyRef.current) {
+      setPendingNoteConfirm({
+        title: t("echoes.historian.discardIdentityTitle", "放弃未保存的默认忆庭身份？"),
+        text: t("echoes.historian.discardIdentityText", "默认忆庭身份修改尚未保存，离开后将恢复原设置。"),
+        confirmLabel: t("echoes.detail.noteDiscardConfirm", "放弃并切换"),
+        onConfirm: () => {
+          resetDefaultIdentityRef.current();
+          action();
+        },
+      });
+      return;
+    }
+    action();
   }, []);
 
   const modalOpen =
@@ -297,15 +344,21 @@ export function EchoesApp() {
   const loadSourcesStatus = useCallback(async () => {
     if (!bridge) return;
     const seq = ++sourcesSeqRef.current;
+    setSourcesLoadError(null);
     try {
       const next = await bridge.invoke<EchoSourcesStatusResponse>("echoes.sources.status");
       if (seq !== sourcesSeqRef.current) return;
       sourcesLoadedRef.current = true;
       sourcesDirtyRef.current = false;
       setSourcesLoaded(true);
+      setSourcesLoadError(null);
       setSourcesStatus(next);
     } catch (err) {
-      if (seq === sourcesSeqRef.current) setStatus(errorText(err), true);
+      if (seq === sourcesSeqRef.current) {
+        const msg = errorText(err);
+        setSourcesLoadError(msg);
+        setStatus(msg, true);
+      }
     }
   }, [bridge, setStatus]);
 
@@ -664,14 +717,23 @@ export function EchoesApp() {
         ? (payload.tab as EchoesTabId)
         : undefined;
     if (payload.workspaceId) {
-      if (nextTab) setActiveTab(nextTab);
-      setFilterState((prev) => ({
-        ...prev,
-        values: { ...prev.values, workspaceId: [payload.workspaceId!] },
-      }));
+      const applyWorkspaceFocus = () => {
+        if (nextTab) setActiveTab(nextTab);
+        setFilterState((prev) => ({
+          ...prev,
+          values: { ...prev.values, workspaceId: [payload.workspaceId!] },
+        }));
+      };
+      if (nextTab && nextTab !== activeTabRef.current) {
+        guardCurrentTabLeave(applyWorkspaceFocus);
+      } else {
+        applyWorkspaceFocus();
+      }
       return;
     }
-    if (nextTab) setActiveTab(nextTab);
+    if (nextTab && nextTab !== activeTabRef.current) {
+      guardCurrentTabLeave(() => setActiveTab(nextTab));
+    }
   });
 
   useEffect(() => {
@@ -883,7 +945,7 @@ export function EchoesApp() {
 
   const handleSaveSources = useCallback(
     async (next: SourcesDraft) => {
-      if (!bridge) return;
+      if (!bridge || !sourcesLoadedRef.current) return;
       setSavingSources(true);
       try {
         await bridge.invoke<EchoSourcesConfig>("echoes.sources.set", next);
@@ -1022,23 +1084,26 @@ export function EchoesApp() {
       const nextValues: Record<string, string[]> = { sourceKind: [target.kind] };
       if (target.kind === "workspace" && target.workspaceId) nextValues.workspaceId = [target.workspaceId];
       else if (target.kind === "native" && target.targetId) nextValues.targetId = [target.targetId];
-      const apply = () => {
-        if (sourcesEditDirtyRef.current) {
-          sourcesEditDirtyRef.current = false;
-          setSourcesResetSeq((n) => n + 1);
-        }
+      const apply = (preserveSessionDraft: boolean) => {
         setFilterState({ ...EMPTY_FILTER_STATE, values: nextValues });
-        clearSelection();
+        if (!preserveSessionDraft) {
+          clearSelection();
+          setMobileView("list");
+        }
         setDesktopMode((prev) => (prev === "detail" ? "split" : prev));
-        setMobileView("list");
         setActiveTab("sessions");
       };
       if (sourcesEditDirtyRef.current) {
+        const hasSessionDraft = Boolean(noteDirtyRef.current && selectedKeyRef.current);
         setPendingNoteConfirm({
           title: t("echoes.sources.discardTitle", "放弃未保存的来源配置？"),
           text: t("echoes.sources.discardText", "来源管理页有尚未保存的采集开关改动，离开后将丢失这些未保存改动。"),
           confirmLabel: t("echoes.detail.noteDiscardConfirm", "放弃并切换"),
-          onConfirm: apply,
+          onConfirm: () => {
+            sourcesEditDirtyRef.current = false;
+            setSourcesResetSeq((n) => n + 1);
+            apply(hasSessionDraft);
+          },
         });
         return;
       }
@@ -1047,11 +1112,15 @@ export function EchoesApp() {
           title: t("echoes.detail.noteDiscardTitle", "放弃未保存的标签与备注？"),
           text: t("echoes.detail.noteDiscardText", "当前会话的标签或备注修改尚未保存，切换会话后会丢失未保存改动。"),
           confirmLabel: t("echoes.detail.noteDiscardConfirm", "放弃并切换"),
-          onConfirm: apply,
+          onConfirm: () => {
+            noteDirtyRef.current = false;
+            setSessionResetSeq((n) => n + 1);
+            apply(false);
+          },
         });
         return;
       }
-      apply();
+      apply(false);
     },
     [clearSelection],
   );
@@ -1155,8 +1224,8 @@ export function EchoesApp() {
   const defaultIdentityDraft = usePageDraftState(configuredDefaultIdentityKey, {
     entityKey: "echoes-standalone-default-identity",
   });
-  const defaultIdentityDirtyRef = useRef(false);
   defaultIdentityDirtyRef.current = defaultIdentityDraft.dirty;
+  resetDefaultIdentityRef.current = defaultIdentityDraft.reset;
   const [defaultIdentitySaveError, setDefaultIdentitySaveError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1555,6 +1624,7 @@ export function EchoesApp() {
         onRefreshList={handleRefreshList}
         onSelectSession={handleSelectSession}
         onClearSelection={clearSelection}
+        sessionResetSeq={sessionResetSeq}
         onNoteDirtyChange={handleSessionNoteDirtyChange}
         onVisibleCountChange={setVisibleGroupCount}
         onRefreshHistory={handleRefreshHistory}
@@ -1598,16 +1668,24 @@ export function EchoesApp() {
       searchHits,
       selectedItem,
       selectedKey,
+      sessionResetSeq,
       syncingScope,
       warnings,
     ],
   );
+
+  const handleRetryLoadSources = useCallback(() => {
+    void loadSourcesStatus();
+  }, [loadSourcesStatus]);
 
   const sourcesContent = useMemo(
     () => (
       <SourcesTab
         key={`sources:${sourcesResetSeq}`}
         status={sourcesStatus}
+        loaded={sourcesLoaded}
+        loadError={sourcesLoadError}
+        onRetryLoad={handleRetryLoadSources}
         syncingScope={syncingScope}
         savingSources={savingSources}
         onSaveSources={handleSaveSources}
@@ -1617,15 +1695,30 @@ export function EchoesApp() {
         onViewSessions={handleViewSourceSessions}
       />
     ),
-    [handleClearIndex, handleSaveSources, handleSourcesDirtyChange, handleSyncScope, handleViewSourceSessions, savingSources, sourcesResetSeq, sourcesStatus, syncingScope],
+    [
+      handleClearIndex,
+      handleRetryLoadSources,
+      handleSaveSources,
+      handleSourcesDirtyChange,
+      handleSyncScope,
+      handleViewSourceSessions,
+      savingSources,
+      sourcesLoadError,
+      sourcesLoaded,
+      sourcesResetSeq,
+      sourcesStatus,
+      syncingScope,
+    ],
   );
 
   const [workbenchFocus, setWorkbenchFocus] = useState<IdentityWorkbenchFocusRequest | null>(null);
   const workbenchFocusSeqRef = useRef(0);
   const handleOpenIdentityScan = useCallback(() => {
-    setActiveTab("identities");
-    setWorkbenchFocus({ seq: ++workbenchFocusSeqRef.current, scan: true });
-  }, []);
+    guardCurrentTabLeave(() => {
+      setActiveTab("identities");
+      setWorkbenchFocus({ seq: ++workbenchFocusSeqRef.current, scan: true });
+    });
+  }, [guardCurrentTabLeave]);
 
   const knowledgeContent = useMemo(
     () => (
@@ -1793,10 +1886,14 @@ export function EchoesApp() {
         status: items.length > 0 ? "ready" : "pending",
         actionLabel: t("echoes.guide.s.searchAction", "去搜索"),
         onAction: () => {
-          setActiveTab("sessions");
-          window.setTimeout(() => {
-            document.querySelector<HTMLInputElement>(".sp-filter-search input, input[type='search']")?.focus();
-          }, 50);
+          const go = () => {
+            setActiveTab("sessions");
+            window.setTimeout(() => {
+              document.querySelector<HTMLInputElement>(".sp-filter-search input, input[type='search']")?.focus();
+            }, 50);
+          };
+          if (activeTabRef.current !== "sessions") guardCurrentTabLeave(go);
+          else go();
         },
       },
       {
@@ -1811,10 +1908,13 @@ export function EchoesApp() {
           items.length > 0
             ? t("echoes.guide.s.handoffActionSessions", "查看会话记录")
             : t("echoes.guide.s.handoffActionSources", "设置收集范围"),
-        onAction: () => setActiveTab(items.length > 0 ? "sessions" : "sources"),
+        onAction: () => {
+          const targetTab: EchoesTabId = items.length > 0 ? "sessions" : "sources";
+          if (activeTabRef.current !== targetTab) guardCurrentTabLeave(() => setActiveTab(targetTab));
+        },
       },
     ],
-    [handleSyncScope, indexedCount, items.length, locale, syncingScope],
+    [guardCurrentTabLeave, handleSyncScope, indexedCount, items.length, locale, syncingScope],
   );
 
   const guideBand = guide.open ? (
@@ -1866,34 +1966,9 @@ export function EchoesApp() {
   const handleTabChange = useCallback(
     (nextId: EchoesTabId) => {
       if (nextId === activeTab) return;
-      if (activeTab === "sources" && sourcesEditDirtyRef.current) {
-        setPendingNoteConfirm({
-          title: t("echoes.sources.discardTitle", "放弃未保存的来源配置？"),
-          text: t("echoes.sources.discardText", "来源管理页有尚未保存的采集开关改动，离开后将丢失这些未保存改动。"),
-          confirmLabel: t("echoes.detail.noteDiscardConfirm", "放弃并切换"),
-          onConfirm: () => {
-            sourcesEditDirtyRef.current = false;
-            setSourcesResetSeq((n) => n + 1);
-            setActiveTab(nextId);
-          },
-        });
-        return;
-      }
-      if (activeTab === "knowledge" && defaultIdentityDirtyRef.current) {
-        setPendingNoteConfirm({
-          title: t("echoes.historian.discardIdentityTitle", "放弃未保存的默认忆庭身份？"),
-          text: t("echoes.historian.discardIdentityText", "默认忆庭身份修改尚未保存，离开后将恢复原设置。"),
-          confirmLabel: t("echoes.detail.noteDiscardConfirm", "放弃并切换"),
-          onConfirm: () => {
-            defaultIdentityDraft.reset();
-            setActiveTab(nextId);
-          },
-        });
-        return;
-      }
-      setActiveTab(nextId);
+      guardCurrentTabLeave(() => setActiveTab(nextId));
     },
-    [activeTab, defaultIdentityDraft],
+    [activeTab, guardCurrentTabLeave],
   );
 
   return (
@@ -1901,7 +1976,6 @@ export function EchoesApp() {
       <section
         className="echoes-shell"
         id="panel"
-        inert={modalOpen}
         onFocusCapture={(event) => {
           if (!modalOpen && event.target instanceof HTMLElement) {
             lastPanelFocusRef.current = event.target;
@@ -1991,9 +2065,13 @@ export function EchoesApp() {
               };
               if (key !== params.echoKey && noteDirtyRef.current) {
                 setPendingNoteConfirm({
-                  text: t("echoes.detail.noteDiscardText", "当前会话的备注修改尚未保存，切换会话后会丢失未保存的文字。"),
+                  text: t("echoes.detail.noteDiscardText", "当前会话的标签或备注修改尚未保存，切换会话后会丢失未保存改动。"),
                   confirmLabel: t("echoes.detail.noteDiscardConfirm", "放弃并切换"),
-                  onConfirm: applySwitch,
+                  onConfirm: () => {
+                    noteDirtyRef.current = false;
+                    setSessionResetSeq((n) => n + 1);
+                    applySwitch();
+                  },
                 });
               } else {
                 applySwitch();
@@ -2080,7 +2158,9 @@ export function EchoesApp() {
             setActiveDistillJob(null);
             setActiveDistillTarget(null);
             setDistillTargets([]);
-            setActiveTab("knowledge");
+            if (activeTabRef.current !== "knowledge") {
+              guardCurrentTabLeave(() => setActiveTab("knowledge"));
+            }
             void loadKnowledge();
           }}
           savedActionLabel={t("echoes.guide.goKnowledge", "前往知识沉淀")}
@@ -2109,7 +2189,6 @@ export function EchoesApp() {
         onCancel={() => setPendingNoteConfirm(null)}
         onConfirm={() => {
           const next = pendingNoteConfirm;
-          noteDirtyRef.current = false;
           setPendingNoteConfirm(null);
           next?.onConfirm();
         }}

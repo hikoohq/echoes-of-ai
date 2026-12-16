@@ -82,6 +82,7 @@ export interface SessionsTabProps {
   onRefreshList: () => void;
   onSelectSession: (echoKey: string) => void;
   onClearSelection?: () => void;
+  sessionResetSeq?: number;
   onNoteDirtyChange?: (dirty: boolean) => void;
   onVisibleCountChange?: (count: number) => void;
   onRefreshHistory: (echoKey: string) => void;
@@ -149,6 +150,7 @@ export const SessionsTab = memo(function SessionsTab({
   onRefreshList,
   onSelectSession,
   onClearSelection,
+  sessionResetSeq = 0,
   onNoteDirtyChange,
   onVisibleCountChange,
   onRefreshHistory,
@@ -720,7 +722,7 @@ export const SessionsTab = memo(function SessionsTab({
             detail={
               selectedItem ? (
                 <SessionDetailPane
-                  key={selectedItem.echoKey}
+                  key={`${selectedItem.echoKey}:${sessionResetSeq}`}
                   item={selectedItem}
                   catalog={catalog}
                   cacheOnly={cacheOnly}

@@ -241,6 +241,7 @@ export function itemFromSearchHit(hit: EchoSearchHit): EchoSessionItem {
     ...(hit.updatedAt ? { updatedAt: hit.updatedAt } : {}),
     active: false,
     nodeId: "local",
+    ...(hit.note ? { note: hit.note } : {}),
     tags: hit.tags,
     indexed: true,
     snippet: hit.snippet,

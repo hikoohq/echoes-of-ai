@@ -252,7 +252,8 @@ test("source status, scoped indexing, tag filters and cache clearing", async (t)
   assert.equal((await status()).index.totalEntries, 3);
   await writeFile(userTagsPath(f.home), JSON.stringify({ specVersion: "1", migratedLegacy: true, items: { "session:rec:r-a": ["private"] } }));
   assert.deepEqual((await f.call<EchoHistoryResponse>("history", { recordId: "r-a" })).meta?.tags, ["private"]);
-  await f.call("meta.update", { echoKey: "rec:r-a", tags: ["research"] });
+  const note = "Research decisions\n" + "Keep the full note on cache hits. ".repeat(8).trimEnd();
+  await f.call("meta.update", { echoKey: "rec:r-a", tags: ["research"], note });
   await f.call("meta.update", { echoKey: "rec:r-solo", tags: ["release"] });
   const list = await f.call<EchoListResponse>("list", { tags: ["research"] });
   assert.deepEqual(list.items.map(({ snippet }) => snippet), ["fixture passage r-a"]);
@@ -260,10 +261,14 @@ test("source status, scoped indexing, tag filters and cache clearing", async (t)
   records.length = 0;
   const search = (tag?: string, sourceKind?: "relay") =>
     f.call<EchoSearchResponse>("search", { query: "fixture passage", tags: ["research", "release"], tag, sourceKind });
-  assert.deepEqual((await search()).hits.map(({ echoKey }) => echoKey).sort(), ["rec:r-a", "rec:r-solo"]);
+  const { hits } = await search();
+  assert.deepEqual(hits.map(({ echoKey }) => echoKey).sort(), ["rec:r-a", "rec:r-solo"]);
+  assert.equal(hits.find(hit => hit.echoKey === "rec:r-a")?.note, note);
+  assert.equal(hits.find(hit => hit.echoKey === "rec:r-solo")?.note, undefined);
   assert.deepEqual((await search("release", "relay")).hits.map(({ echoKey, sourceKind }) => [echoKey, sourceKind]), [["rec:r-solo", "relay"]]);
   await f.call("meta.update", { echoKey: "rec:r-a", tags: [] });
-  assert.deepEqual((await f.call<EchoHistoryResponse>("history", { recordId: "r-a" })).meta?.tags, []);
+  const { meta } = await f.call<EchoHistoryResponse>("history", { recordId: "r-a" });
+  assert.deepEqual([meta?.tags, meta?.note], [[], note]);
   await assert.rejects(f.call("index.clear", { targetID: "codex-cli" }), { code: "INVALID_ARGUMENT" });
   assert.deepEqual(await f.call("index.clear", { targetId: "codex-cli", sourceKind: "native" }), { cleared: 1, remaining: 2 });
   assert.deepEqual(await f.call("index.clear"), { cleared: 2, remaining: 0 });
@@ -320,6 +325,16 @@ test("combined Echoes saves persist all supplied fields and keep prior metadata 
   assert.deepEqual(saved, { specVersion: "1", ...sources });
   await assert.rejects(f.call("sources.set", { includeNative: true, disabledTargets: ["invalid id"] }), { code: "INVALID_ARGUMENT" });
   assert.deepEqual(await f.call("sources.get"), saved);
+
+  const tagError = unavailable("Session tags are unavailable."), warnings: string[] = [];
+  const metaFile = join(f.dataDir, "meta.json");
+  const store = new EchoesStore(f.home, async () => {
+    await rm(metaFile);
+    await mkdir(metaFile);
+    throw tagError;
+  }, { warn: message => warnings.push(message) });
+  await assert.rejects(store.updateMeta(echoKey, { note: "Failed draft", tags: ["failed"] }), error => error === tagError);
+  assert.equal(warnings.length, 1);
 });
 
 test("historian previews selected offline sessions and only explicit knowledge saves write Markdown", async (t) => {
