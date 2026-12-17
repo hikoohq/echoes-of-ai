@@ -8,6 +8,7 @@ import {
   PaperSelect,
   WorkspaceSelect,
   focusFormField,
+  formatTargetDisplayLabel,
   isEmbeddedHash,
   readRecentWorkspaceIds,
   recordRecentWorkspace,
@@ -18,6 +19,7 @@ import {
 import { t } from "../i18n.js";
 import {
   errorText,
+  resolveHarnessDisplayName,
   type EchoCatalogResponse,
   type EchoContinueResponse,
   type EchoHandoffToRelayResponse,
@@ -33,6 +35,7 @@ export interface HandoffDrawerProps {
   mode: HandoffModalMode;
   item: EchoSessionItem | null;
   catalog: EchoCatalogResponse;
+  catalogLoading?: boolean;
   onClose: () => void;
   onExited?: () => void;
   onSwitchMode: (mode: HandoffModalMode, expectedEchoKey?: string) => void;
@@ -112,6 +115,7 @@ export function HandoffDrawer({
   mode,
   item,
   catalog,
+  catalogLoading = false,
   onClose,
   onExited,
   onSwitchMode,
@@ -237,6 +241,10 @@ export function HandoffDrawer({
 
   if (!item) return null;
 
+  const engineLabel =
+    resolveHarnessDisplayName(catalog, item.targetId, item.harnessId) ?? formatTargetDisplayLabel(item.targetId, undefined, item.targetId);
+  const recordLabel = item.title?.trim() || "";
+
   const parseTarget = (): { identity?: string; harness?: string } => {
     if (targetChoice.startsWith("identity:")) return { identity: targetChoice.slice(9) };
     if (targetChoice.startsWith("harness:")) return { harness: targetChoice.slice(8) };
@@ -357,7 +365,7 @@ export function HandoffDrawer({
         {
           text:
             mode === "continue-native"
-              ? `未找到与 ${item.targetId} 兼容的 AI 引擎，跨引擎请改用「跨身份交接」。`
+              ? `未找到与 ${engineLabel} 兼容的 AI 引擎，跨引擎请改用「跨身份交接」。`
               : "请先选择目标身份或 AI 引擎。",
         },
         mode === "continue-native",
@@ -410,7 +418,7 @@ export function HandoffDrawer({
       : mode === "handoff"
         ? "跨身份交接开新会话"
         : mode === "continue-native"
-          ? `延续外部原生会话（${item.targetId}）`
+          ? `延续外部原生会话（${engineLabel}）`
           : "延续独立会话";
   const drawerEyebrow =
     mode === "relay"
@@ -475,13 +483,15 @@ export function HandoffDrawer({
               hint="多身份接力线程及其账本将归属此工作区目录"
               error={submitAttempted && !workspaceId ? "请先选择一个已登记的工作区。" : undefined}
             >
-              {workspaceOptions.length > 0 ? (
+              {workspaceOptions.length > 0 || catalogLoading ? (
                 <WorkspaceSelect
                   id={`${fieldPrefix}-workspace`}
                   aria-label="目标工作区"
                   options={workspaceOptions}
                   allWorkspaces={allWorkspaceOptions}
                   value={workspaceId}
+                  loading={catalogLoading}
+                  loadingText="正在读取工作区…"
                   placeholder="请选择独立工作区"
                   emptyHint="暂无可用独立工作区（已绑定项目组的工作区不可用于多身份接力），请先新建独立工作区。"
                   onChange={(nextId) => {
@@ -543,7 +553,7 @@ export function HandoffDrawer({
           <>
             <Notice
               tone="info"
-              text={`将按原独立记录（${item.recordId ?? item.nativeSessionId} · ${item.targetId}）发送续接消息；若原属主不符或安装已移除，可直接切换为跨身份交接。`}
+              text={`将按原独立记录${recordLabel ? `「${recordLabel}」` : ""}（引擎：${engineLabel}）发送续接消息；若原属主不符或安装已移除，可直接切换为跨身份交接。`}
             />
             <Field
               label="续接消息"
@@ -570,7 +580,7 @@ export function HandoffDrawer({
         ) : (
           <>
             <Field
-              label={mode === "continue-native" ? `兼容目标身份 / AI 引擎（仅限 ${item.targetId}）` : "目标身份 / AI 引擎"}
+              label={mode === "continue-native" ? `兼容目标身份 / AI 引擎（仅限 ${engineLabel}）` : "目标身份 / AI 引擎"}
               htmlFor={`${fieldPrefix}-target`}
               required
               reserveMessageSlot
@@ -578,7 +588,7 @@ export function HandoffDrawer({
               error={
                 submitAttempted && !targetChoice
                   ? mode === "continue-native"
-                    ? `未找到与 ${item.targetId} 兼容的 AI 引擎。`
+                    ? `未找到与 ${engineLabel} 兼容的 AI 引擎。`
                     : "请先选择目标身份或 AI 引擎。"
                   : undefined
               }
@@ -602,7 +612,7 @@ export function HandoffDrawer({
                   tone="warn"
                   text={
                     mode === "continue-native"
-                      ? `暂无匹配 ${item.targetId} 的已登记 AI 引擎或身份，请先登记或切换为跨身份交接。`
+                      ? `暂无匹配 ${engineLabel} 的已登记 AI 引擎或身份，请先登记或切换为跨身份交接。`
                       : "暂无可用身份或 AI 引擎。"
                   }
                 />

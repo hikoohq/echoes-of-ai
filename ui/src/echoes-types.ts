@@ -19,10 +19,11 @@ export type {
   HandoffPreviewResponse,
   SourceKind,
 } from "../../src/types.js";
-import { formatVortexError, supportsTuiLaunch, supportsTuiResume, tuiLaunchUnsupportedHint } from "@hikoo-core/ai-weaver-ui/react";
+import { formatTargetDisplayLabel, formatVortexError, supportsTuiLaunch, supportsTuiResume, tuiLaunchUnsupportedHint } from "@hikoo-core/ai-weaver-ui/react";
 import { t } from "./i18n.js";
 import type {
   EchoAdapterCapabilities,
+  EchoCatalogResponse,
   EchoHistoryResponse,
   EchoSearchHit,
   EchoSessionItem,
@@ -86,7 +87,40 @@ export interface EchoEnrichedWorkspace {
   id: string;
   name: string;
   rootPath: string;
-  repos?: Array<{ id: string }>;
+  repos?: Array<{ id: string; name?: string; path?: string }>;
+  members?: Array<{ id: string; name: string }>;
+}
+
+/** Maps a member seat id to a readable member name using catalog workspace members (falls back to undefined). */
+export function resolveWorkspaceMemberName(
+  catalog: EchoCatalogResponse,
+  workspaceId: string | undefined,
+  memberId: string | undefined,
+): string | undefined {
+  const mid = memberId?.trim();
+  if (!mid) return undefined;
+  const workspaces = catalog.workspaces as unknown as EchoEnrichedWorkspace[];
+  const ws = workspaceId ? workspaces.find((w) => w.id === workspaceId) : undefined;
+  const pool = ws?.members ?? workspaces.flatMap((w) => w.members ?? []);
+  const found = pool.find((m) => m.id === mid)?.name?.trim();
+  return found || undefined;
+}
+
+/** Resolves a readable AI engine name from catalog harnesses, falling back to the shared readable target formatter. */
+export function resolveHarnessDisplayName(
+  catalog: EchoCatalogResponse,
+  targetId: string | undefined,
+  harnessId?: string,
+  fallback = "",
+): string | undefined {
+  const tid = targetId?.trim();
+  const hid = harnessId?.trim();
+  if (!tid && !hid) return undefined;
+  const harnesses = catalog.harnesses;
+  const named = (hid ? harnesses.find((h) => h.id.trim() === hid)?.name?.trim() : undefined)
+    ?? (tid ? harnesses.find((h) => h.targetId.trim() === tid)?.name?.trim() : undefined);
+  if (named) return named;
+  return formatTargetDisplayLabel(tid || hid, undefined, fallback);
 }
 
 export interface EchoIndexSyncResponse {

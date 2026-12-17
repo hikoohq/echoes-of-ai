@@ -573,6 +573,8 @@ export const SourcesTab = memo(function SourcesTab({
               role="list"
               onOpen={onViewSessions}
               card={buildCard}
+              loading={!loaded && visibleCards.length === 0}
+              loadingLabel={t("echoes.sources.loadingTitle", "正在读取来源配置…")}
               ariaLabel={t("echoes.sources.listAria", "会话来源列表")}
               empty={
                 <EmptyState

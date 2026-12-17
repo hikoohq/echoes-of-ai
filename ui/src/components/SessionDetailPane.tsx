@@ -25,6 +25,8 @@ import { resolveAssistantRoleLabel } from "../../../src/session-display.js";
 import {
   errorText,
   resolveEchoTuiResumeState,
+  resolveHarnessDisplayName,
+  resolveWorkspaceMemberName,
   shortTime,
   sourceLabel,
   type EchoCatalogResponse,
@@ -177,11 +179,12 @@ export const SessionDetailPane = memo(function SessionDetailPane({
 
   const subtitleParts = useMemo(() => {
     const parts = [sourceLabel(item.sourceKind), assistantLabel];
-    if (item.targetId && !assistantLabel.toLowerCase().includes(item.targetId.toLowerCase())) {
-      parts.push(item.targetId);
+    const engineName = resolveHarnessDisplayName(catalog, item.targetId, item.harnessId, item.targetId);
+    if (item.targetId && engineName && !assistantLabel.toLowerCase().includes(engineName.toLowerCase())) {
+      parts.push(engineName);
     }
     return parts.filter(Boolean);
-  }, [assistantLabel, item.sourceKind, item.targetId, locale]);
+  }, [assistantLabel, catalog, item.harnessId, item.sourceKind, item.targetId, locale]);
 
   const metaBadgeCount = item.tags.length + (item.note?.trim() ? 1 : 0);
   const isWorkspaceSession = item.sourceKind === "workspace";
@@ -440,12 +443,21 @@ export const SessionDetailPane = memo(function SessionDetailPane({
             items={[
               { label: t("echoes.filter.source", "来源"), value: sourceLabel(item.sourceKind) },
               { label: t("echoes.detail.speaker", "发言人 / 身份"), value: assistantLabel },
-              { label: t("echoes.filter.harness", "Harness"), value: item.targetId, mono: true },
+              {
+                label: t("echoes.filter.harness", "Harness"),
+                value: item.targetId
+                  ? (resolveHarnessDisplayName(catalog, item.targetId, item.harnessId, item.targetId) ?? item.targetId)
+                  : "—",
+                hint: item.targetId || undefined,
+              },
               ...(item.workspaceId
                 ? [
                     {
                       label: t("echoes.detail.workspaceMember", "工作区 / 成员"),
-                      value: `${item.workspaceName ?? item.workspaceId}${item.memberId ? ` · ${item.memberId}` : ""}`,
+                      value: (() => {
+                        const memberName = resolveWorkspaceMemberName(catalog, item.workspaceId, item.memberId);
+                        return `${item.workspaceName ?? item.workspaceId}${memberName ? ` · ${memberName}` : ""}`;
+                      })(),
                     },
                   ]
                 : []),

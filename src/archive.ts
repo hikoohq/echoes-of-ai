@@ -110,7 +110,10 @@ export class EchoesArchive {
           name: validDoc?.name ?? name,
           rootPath,
           ...(validDoc?.description ? { description: validDoc.description } : {}),
-          ...(validDoc ? { repos: validDoc.repos.map(({ id }) => ({ id })) } : {}),
+          ...(validDoc ? { repos: validDoc.repos.map(({ id, path }) => ({ id, path })) } : {}),
+          ...(group?.members?.length
+            ? { members: group.members.map(({ id: memberId, name: memberName }) => ({ id: memberId, name: memberName })).filter((m) => m.name.trim()) }
+            : {}),
           userTags,
           archived,
           hasGroup: Boolean(group),

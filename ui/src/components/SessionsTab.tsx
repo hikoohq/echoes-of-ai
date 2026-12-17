@@ -32,6 +32,8 @@ import {
 import {
   itemFromSearchHit,
   matchFieldLabel,
+  resolveHarnessDisplayName,
+  resolveWorkspaceMemberName,
   shortTime,
   sourceLabel,
   type EchoCatalogResponse,
@@ -72,6 +74,7 @@ export interface SessionsTabProps {
   cacheOnly: boolean;
   cachedSnippet?: string;
   history: EchoHistoryResponse | null;
+  listLoading?: boolean;
   historyLoading: boolean;
   loadingMore: boolean;
   historyError: string | null;
@@ -142,6 +145,7 @@ export const SessionsTab = memo(function SessionsTab({
   cacheOnly,
   cachedSnippet,
   history,
+  listLoading = false,
   historyLoading,
   loadingMore,
   historyError,
@@ -200,7 +204,9 @@ export const SessionsTab = memo(function SessionsTab({
     for (const item of items) {
       if (item.targetId.trim()) targetIds.add(item.targetId.trim());
     }
-    const targetOptions = [...targetIds].sort().map((id) => ({ value: id, label: id }));
+    const targetOptions = [...targetIds]
+      .map((id) => ({ value: id, label: resolveHarnessDisplayName(catalog, id, undefined, id) ?? id }))
+      .sort((a, b) => a.label.localeCompare(b.label, "zh-CN"));
 
     const workspaceMap = new Map(catalog.workspaces.map((w) => [w.id, w.name]));
     for (const item of items) {
@@ -574,7 +580,9 @@ export const SessionsTab = memo(function SessionsTab({
     const isMultiGen = genCount > 1;
     const speakerName =
       resolveAssistantRoleLabel(item, catalog, { includeSeat: false }) ??
-      (item.targetId.trim() || tr("shared.transcript.assistant", "助手"));
+      resolveHarnessDisplayName(catalog, item.targetId, item.harnessId, tr("shared.transcript.assistant", "助手")) ??
+      tr("shared.transcript.assistant", "助手");
+    const memberName = resolveWorkspaceMemberName(catalog, item.workspaceId, item.memberId);
     const metaParts = [sourceLabel(item.sourceKind), speakerName];
     if (hit) {
       metaParts.push(
@@ -586,7 +594,7 @@ export const SessionsTab = memo(function SessionsTab({
           : matchFieldLabel(hit.matchField),
       );
     } else if (item.workspaceName) {
-      metaParts.push(item.memberId ? `${item.workspaceName} / ${item.memberId}` : item.workspaceName);
+      metaParts.push(memberName ? `${item.workspaceName} / ${memberName}` : item.workspaceName);
     }
 
     const status = group.active
@@ -600,13 +608,16 @@ export const SessionsTab = memo(function SessionsTab({
       ? t("echoes.gen.totalBadge", "共 {count} 代", { count: genCount })
       : hit
         ? matchFieldLabel(hit.matchField)
-        : item.memberId
-          ? item.memberId
-          : undefined;
+        : memberName ?? undefined;
 
     const metrics: Array<{ label: string; value: string }> = [
       { label: t("echoes.filter.source", "来源"), value: sourceLabel(item.sourceKind) },
-      { label: t("echoes.filter.harness", "Harness"), value: item.targetId || "—" },
+      {
+        label: t("echoes.filter.harness", "Harness"),
+        value: item.targetId
+          ? (resolveHarnessDisplayName(catalog, item.targetId, item.harnessId, item.targetId) ?? item.targetId)
+          : "—",
+      },
     ];
     if (item.workspaceName) {
       metrics.push({ label: t("echoes.filter.workspace", "工作区"), value: item.workspaceName });
@@ -712,6 +723,8 @@ export const SessionsTab = memo(function SessionsTab({
                 density={density}
                 onOpen={handleOpenCard}
                 card={buildCard}
+                loading={listLoading && rows.length === 0}
+                loadingLabel={t("echoes.sessions.listLoading", "正在读取会话记录…")}
                 ariaLabel={t("echoes.sessions.listAria", "会话记录列表")}
                 empty={
                   <EmptyState

@@ -143,6 +143,13 @@ function consumeSelfToken(map: Map<string, number[]>, key: string): boolean {
   return true;
 }
 
+function repoDisplayName(repo: { id: string; name?: string; path?: string }): string {
+  const named = repo.name?.trim();
+  if (named) return named;
+  const segment = repo.path?.replace(/[\\/]+$/, "").split(/[\\/]/).pop()?.trim();
+  return segment || repo.id;
+}
+
 function sessionScopeKey(targets: readonly EchoSessionItem[]): string {
   return [...new Set(targets.map((item) => `${item.workspaceId ?? ""}|${item.memberId ?? ""}|${item.echoKey}`))]
     .sort()
@@ -168,6 +175,8 @@ export function EchoesApp() {
   const [sourcesLoaded, setSourcesLoaded] = useState(false);
   const [sourcesLoadError, setSourcesLoadError] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<EchoCatalogResponse>(DEFAULT_CATALOG);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [listLoading, setListLoading] = useState(true);
 
   const [filterState, setFilterState] = useState<FilterState>(EMPTY_FILTER_STATE);
   const [searchHits, setSearchHits] = useState<EchoSearchHit[] | null>(null);
@@ -407,10 +416,13 @@ export function EchoesApp() {
 
   const loadCatalog = useCallback(async () => {
     if (!bridge) return;
+    setCatalogLoading(true);
     try {
       setCatalog(await bridge.invoke<EchoCatalogResponse>("echoes.catalog"));
     } catch (err) {
       setStatus(errorText(err), true);
+    } finally {
+      setCatalogLoading(false);
     }
   }, [bridge, setStatus]);
 
@@ -418,6 +430,7 @@ export function EchoesApp() {
     if (!bridge) return;
     const seq = ++listSeqRef.current;
     const seenVer = indexEventVersionRef.current;
+    setListLoading(true);
     try {
       // Load full enabled-source records so multi-generation chains stay intact
       // before group-level filtering in SessionsTab (and active note drafts are not unmounted by filters).
@@ -432,6 +445,8 @@ export function EchoesApp() {
       setLastSync(new Date());
     } catch (err) {
       if (seq === listSeqRef.current && !options?.quiet) setStatus(errorText(err), true);
+    } finally {
+      if (seq === listSeqRef.current) setListLoading(false);
     }
   }, [bridge, setStatus]);
 
@@ -1366,7 +1381,7 @@ export function EchoesApp() {
         out.push({
           tier: "repo",
           repoId: repo.id,
-          label: `${t("echoes.historian.l2Label", "仓库知识 (L2)")} · ${repo.id}`,
+          label: `${t("echoes.historian.l2Label", "仓库知识 (L2)")} · ${repoDisplayName(repo)}`,
           pathPrefix: customRepoDocs ? `${repo.id}/${customRepoDocs}` : `.hikoo/repo-knowledge/${repo.id}`,
         });
       }
@@ -1717,6 +1732,7 @@ export function EchoesApp() {
         cacheOnly={Boolean(selectedItem && !selectedIsLive)}
         cachedSnippet={!selectedIsLive ? (cachedHit?.snippet ?? selectedItem?.snippet) : undefined}
         history={history}
+        listLoading={listLoading}
         historyLoading={historyLoading}
         loadingMore={loadingMore}
         historyError={historyError}
@@ -1771,6 +1787,7 @@ export function EchoesApp() {
       historyLoading,
       indexState,
       items,
+      listLoading,
       loadingMore,
       manualSyncBusy,
       mobileView,
@@ -2151,6 +2168,7 @@ export function EchoesApp() {
         mode={handoffModal?.mode ?? "handoff"}
         item={handoffModal?.item ?? null}
         catalog={catalog}
+        catalogLoading={catalogLoading}
         onClose={() => setHandoffModal((prev) => (prev ? { ...prev, open: false } : null))}
         onExited={() => setHandoffModal((prev) => (prev && !prev.open ? null : prev))}
         onSwitchMode={(nextMode, expectedEchoKey) =>

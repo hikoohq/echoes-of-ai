@@ -309,7 +309,8 @@ export interface EchoCatalogWorkspaceItem {
   name: string;
   rootPath: string;
   description?: string;
-  repos?: Array<{ id: string }>;
+  repos?: Array<{ id: string; name?: string; path?: string }>;
+  members?: Array<{ id: string; name: string }>;
   userTags: string[];
   archived: boolean;
   hasGroup: boolean;
