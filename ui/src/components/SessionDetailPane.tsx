@@ -452,7 +452,7 @@ export const SessionDetailPane = memo(function SessionDetailPane({
               {
                 label: t("echoes.detail.status", "会话状态"),
                 value: cacheOnly ? (
-                  <StatusBadge tone="waiting">{t("echoes.sessions.cacheOnly", "仅索引缓存")}</StatusBadge>
+                  <StatusBadge tone="waiting">{t("echoes.sessions.cacheOnly", "仅缓存")}</StatusBadge>
                 ) : item.active ? (
                   <StatusBadge tone="working">{t("echoes.sessions.running", "运行中")}</StatusBadge>
                 ) : (

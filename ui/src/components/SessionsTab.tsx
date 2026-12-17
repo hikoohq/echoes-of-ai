@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { tr } from "@hikoo-core/ai-weaver-ui";
 import {
+  ActionMenu,
   Button,
   ConfirmDialog,
   EmptyState,
@@ -35,6 +36,7 @@ import {
   sourceLabel,
   type EchoCatalogResponse,
   type EchoHistoryResponse,
+  type EchoIndexState,
   type EchoSearchHit,
   type EchoSessionItem,
   type EchoWarning,
@@ -78,7 +80,9 @@ export interface SessionsTabProps {
   mobileView: "list" | "detail";
   onMobileViewChange: (view: "list" | "detail") => void;
   syncingIndex: boolean;
+  indexState?: EchoIndexState | null;
   onSyncIndex: () => void;
+  onForceRebuildIndex: () => void;
   onRefreshList: () => void;
   onSelectSession: (echoKey: string) => void;
   onClearSelection?: () => void;
@@ -146,7 +150,9 @@ export const SessionsTab = memo(function SessionsTab({
   mobileView,
   onMobileViewChange,
   syncingIndex,
+  indexState = null,
   onSyncIndex,
+  onForceRebuildIndex,
   onRefreshList,
   onSelectSession,
   onClearSelection,
@@ -229,32 +235,21 @@ export const SessionsTab = memo(function SessionsTab({
     if (tagOptions.length > 0) {
       fields.push({ id: "tags", label: t("echoes.filter.tags", "我的标签"), multiple: true, options: tagOptions });
     }
-    fields.push(
-      {
-        id: "timeRange",
-        label: t("echoes.filter.timeRange", "时间范围"),
-        options: [
-          { value: "24h", label: t("echoes.filter.24h", "近 24 小时") },
-          { value: "7d", label: t("echoes.filter.7d", "近 7 天") },
-          { value: "30d", label: t("echoes.filter.30d", "近 30 天") },
-        ],
-      },
-      {
-        id: "indexed",
-        label: t("echoes.filter.indexed", "索引"),
-        options: [
-          { value: "indexed", label: t("echoes.filter.indexedYes", "已索引") },
-          { value: "unindexed", label: t("echoes.filter.indexedNo", "未索引") },
-        ],
-      },
-    );
+    fields.push({
+      id: "timeRange",
+      label: t("echoes.filter.timeRange", "时间范围"),
+      options: [
+        { value: "24h", label: t("echoes.filter.24h", "近 24 小时") },
+        { value: "7d", label: t("echoes.filter.7d", "近 7 天") },
+        { value: "30d", label: t("echoes.filter.30d", "近 30 天") },
+      ],
+    });
     return fields;
   }, [allTags, catalog.harnesses, catalog.workspaces, filterState.values.tags, items, locale]);
 
   const sourceKindFilter = (filterState.values.sourceKind?.[0] ?? "") as "" | SourceKind;
   const workspaceIdFilter = filterState.values.workspaceId?.[0] ?? "";
   const targetIdFilter = filterState.values.targetId?.[0] ?? "";
-  const indexedFilter = filterState.values.indexed?.[0] ?? "";
   const timeRangeFilter = filterState.values.timeRange?.[0] ?? "";
   const selectedTagFilter = filterState.values.tags ?? [];
   const selectedTagFilterKey = selectedTagFilter.join("\u0000");
@@ -305,12 +300,6 @@ export const SessionsTab = memo(function SessionsTab({
         return false;
       }
       if (activeTags.length > 0 && !group.generations.some((g) => activeTags.some((tag) => g.tags.includes(tag)))) {
-        return false;
-      }
-      if (
-        indexedFilter &&
-        !group.generations.some((g) => (indexedFilter === "indexed" ? g.indexed : !g.indexed))
-      ) {
         return false;
       }
       if (cutoffMs > 0) {
@@ -368,7 +357,7 @@ export const SessionsTab = memo(function SessionsTab({
       entries = [];
       for (const { group, hit, matchedIdx } of bestByGroup.values()) {
         if (!matchesGroupFilters(group)) continue;
-        const liveInGroup = group.generations.some((g) => itemsByKey.has(g.echoKey));
+        const liveInGroup = Boolean(hit.live) || group.generations.some((g) => itemsByKey.has(g.echoKey));
         entries.push({
           group,
           item: group.latest,
@@ -404,7 +393,6 @@ export const SessionsTab = memo(function SessionsTab({
   }, [
     allGroups,
     groupByEchoKey,
-    indexedFilter,
     itemsByKey,
     searchHits,
     selectedTagFilterKey,
@@ -601,14 +589,11 @@ export const SessionsTab = memo(function SessionsTab({
       metaParts.push(item.memberId ? `${item.workspaceName} / ${item.memberId}` : item.workspaceName);
     }
 
-    const anyIndexed = group.generations.some((g) => g.indexed);
     const status = group.active
       ? { tone: "working" as const, label: t("echoes.sessions.running", "运行中") }
       : isCacheOnly
-        ? { tone: "waiting" as const, label: t("echoes.sessions.cacheOnly", "仅索引缓存") }
-        : anyIndexed
-          ? { tone: "ok" as const, label: t("echoes.filter.indexedYes", "已索引") }
-          : { tone: "idle" as const, label: t("echoes.filter.indexedNo", "未索引") };
+        ? { tone: "waiting" as const, label: t("echoes.sessions.cacheOnly", "仅缓存") }
+        : undefined;
 
     const summaryText = hit?.snippet || item.note || item.snippet || item.cwd;
     const badgeText = isMultiGen
@@ -619,6 +604,24 @@ export const SessionsTab = memo(function SessionsTab({
           ? item.memberId
           : undefined;
 
+    const metrics: Array<{ label: string; value: string }> = [
+      { label: t("echoes.filter.source", "来源"), value: sourceLabel(item.sourceKind) },
+      { label: t("echoes.filter.harness", "Harness"), value: item.targetId || "—" },
+    ];
+    if (item.workspaceName) {
+      metrics.push({ label: t("echoes.filter.workspace", "工作区"), value: item.workspaceName });
+    } else if (isCacheOnly) {
+      metrics.push({
+        label: t("echoes.detail.status", "会话状态"),
+        value: t("echoes.sessions.cacheOnly", "仅缓存"),
+      });
+    } else if (isMultiGen) {
+      metrics.push({
+        label: t("echoes.gen.switcherLabel", "会话世代"),
+        value: t("echoes.gen.totalBadge", "共 {count} 代", { count: genCount }),
+      });
+    }
+
     const updatedText = shortTime(group.sortTimestamp || item.updatedAt || item.createdAt);
     return {
       title: rowTitle(item),
@@ -628,20 +631,14 @@ export const SessionsTab = memo(function SessionsTab({
       summary: summaryText,
       showCompactSummary: Boolean(summaryText),
       tags: allGroupTags,
-      metrics: [
-        { label: t("echoes.filter.source", "来源"), value: sourceLabel(item.sourceKind) },
-        { label: t("echoes.filter.harness", "Harness"), value: item.targetId || "—" },
-        {
-          label: item.workspaceName ? t("echoes.filter.workspace", "工作区") : t("echoes.filter.indexed", "索引"),
-          value:
-            item.workspaceName ??
-            (anyIndexed ? t("echoes.filter.indexedYes", "已索引") : t("echoes.filter.indexedNo", "未索引")),
-        },
-      ],
+      metrics,
       updated: updatedText,
       showCompactFooter: Boolean(updatedText && updatedText !== "—"),
     };
   };
+
+  const isSearching = Boolean(filterState.query.trim());
+  const isBackgroundIndexing = Boolean(indexState?.running);
 
   return (
     <div className="echoes-tab-body">
@@ -667,12 +664,31 @@ export const SessionsTab = memo(function SessionsTab({
             mobileView={mobileView}
             listActions={
               <>
-                <Button size="small" variant="quiet" busy={syncingIndex} onClick={onSyncIndex}>
-                  {t("echoes.sessions.syncIndex", "同步索引")}
-                </Button>
                 <Button size="small" variant="quiet" onClick={onRefreshList}>
                   {t("echoes.sessions.refresh", "刷新")}
                 </Button>
+                <ActionMenu
+                  buttonSize="small"
+                  align="end"
+                  ariaLabel={t("echoes.sessions.indexMenu", "索引选项")}
+                  items={[
+                    {
+                      id: "refresh-index",
+                      label: syncingIndex
+                        ? t("echoes.sources.syncing", "同步中…")
+                        : t("echoes.sessions.refreshIndex", "刷新搜索索引"),
+                      disabled: syncingIndex,
+                      onSelect: onSyncIndex,
+                    },
+                    {
+                      id: "force-rebuild-index",
+                      label: t("echoes.sessions.forceRebuildIndex", "强制重建索引"),
+                      disabled: syncingIndex,
+                      separatorBefore: true,
+                      onSelect: onForceRebuildIndex,
+                    },
+                  ]}
+                />
               </>
             }
             listToolbar={
@@ -701,17 +717,44 @@ export const SessionsTab = memo(function SessionsTab({
                   <EmptyState
                     inline
                     text={
-                      filterState.query.trim()
-                        ? t("echoes.sessions.emptySearch", "没有命中该关键词的会话，可点击「同步索引」或更换关键词。")
+                      isSearching
+                        ? isBackgroundIndexing
+                          ? t(
+                              "echoes.sessions.emptySearchIndexing",
+                              "暂无匹配结果，后台仍在整理历史索引，可稍后再试或更换关键词。",
+                            )
+                          : t(
+                              "echoes.sessions.emptySearch",
+                              "没有命中该关键词的会话，可更换关键词或刷新索引后再试。",
+                            )
                         : filtersActive
                           ? t("echoes.sessions.emptyFiltered", "当前筛选条件下暂无匹配会话。")
                           : t("echoes.sessions.emptyAll", "当前来源范围内暂无会话记录。")
                     }
                     actions={
-                      filtersActive ? (
-                        <Button size="small" variant="quiet" onClick={() => onFilterChange(resetFilterState(filterState))}>
-                          {t("echoes.sessions.resetFilter", "重置筛选")}
-                        </Button>
+                      isSearching || filtersActive ? (
+                        <>
+                          {isSearching && !isBackgroundIndexing && (
+                            <Button
+                              size="small"
+                              variant="quiet"
+                              busy={syncingIndex}
+                              disabled={syncingIndex}
+                              onClick={onSyncIndex}
+                            >
+                              {t("echoes.sessions.refreshIndex", "刷新搜索索引")}
+                            </Button>
+                          )}
+                          {filtersActive && (
+                            <Button
+                              size="small"
+                              variant="quiet"
+                              onClick={() => onFilterChange(resetFilterState(filterState))}
+                            >
+                              {t("echoes.sessions.resetFilter", "重置筛选")}
+                            </Button>
+                          )}
+                        </>
                       ) : undefined
                     }
                   />

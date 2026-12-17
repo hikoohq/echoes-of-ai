@@ -57,6 +57,7 @@ export interface SourcesTabProps {
   loadError?: string | null;
   onRetryLoad?: () => void;
   syncingScope: string | null;
+  manualSyncBusy?: boolean;
   savingSources: boolean;
   onSaveSources: (next: SourcesDraft) => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
@@ -85,6 +86,7 @@ export const SourcesTab = memo(function SourcesTab({
   loadError = null,
   onRetryLoad,
   syncingScope,
+  manualSyncBusy = false,
   savingSources,
   onSaveSources,
   onDirtyChange,
@@ -351,7 +353,8 @@ export const SourcesTab = memo(function SourcesTab({
         : card.globalNativeOff
           ? { tone: "waiting" as const, label: t("echoes.filter.disabled", "已停用") }
           : { tone: "ok" as const, label: t("echoes.filter.enabled", "已启用") };
-    const syncDisabled = !loaded || !card.savedEffectiveEnabled || syncingScope !== null;
+    const anyManualSync = syncingScope !== null || manualSyncBusy;
+    const syncDisabled = !loaded || !card.savedEffectiveEnabled || anyManualSync;
     const syncTitle = !loaded
       ? t("echoes.sources.loadingTitle", "正在读取来源配置…")
       : !card.savedEffectiveEnabled && card.effectiveEnabled
@@ -481,7 +484,7 @@ export const SourcesTab = memo(function SourcesTab({
                     size="small"
                     variant="primary"
                     busy={syncingScope === "all"}
-                    disabled={!loaded || (syncingScope !== null && syncingScope !== "all")}
+                    disabled={!loaded || ((syncingScope !== null || manualSyncBusy) && syncingScope !== "all")}
                     onClick={() => void onSyncScope({ scopeKey: "all" })}
                   >
                     {t("echoes.sources.syncAll", "全量同步索引")}
@@ -489,7 +492,7 @@ export const SourcesTab = memo(function SourcesTab({
                   <Button
                     size="small"
                     busy={syncingScope === "force"}
-                    disabled={!loaded || (syncingScope !== null && syncingScope !== "force")}
+                    disabled={!loaded || ((syncingScope !== null || manualSyncBusy) && syncingScope !== "force")}
                     onClick={() => void onSyncScope({ scopeKey: "force", force: true })}
                   >
                     {t("echoes.sources.forceRebuild", "强制重建索引")}

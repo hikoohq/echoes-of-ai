@@ -4,6 +4,7 @@ export type {
   EchoContinueResponse,
   EchoHistorianConfigResponse,
   EchoHistoryResponse,
+  EchoIndexState,
   EchoListResponse,
   EchoMetaEntry,
   EchoSearchHit,
@@ -225,6 +226,10 @@ export function buildOutcomeNotice(label: string, res: EchoTurnOutcome & { start
 export function itemFromSearchHit(hit: EchoSearchHit): EchoSessionItem {
   const recordId =
     hit.recordId?.trim() || (hit.echoKey.startsWith("rec:") ? hit.echoKey.slice(4) : undefined);
+  const parsedNativeId =
+    hit.echoKey.startsWith("nat:") && hit.echoKey.indexOf(":", 4) > 4
+      ? hit.echoKey.slice(hit.echoKey.indexOf(":", 4) + 1)
+      : undefined;
   return {
     echoKey: hit.echoKey,
     sourceKind: hit.sourceKind,
@@ -235,7 +240,9 @@ export function itemFromSearchHit(hit: EchoSearchHit): EchoSessionItem {
     ...(hit.memberId ? { memberId: hit.memberId } : {}),
     ...(hit.relayThreadId ? { relayThreadId: hit.relayThreadId } : {}),
     targetId: hit.targetId,
-    nativeSessionId: hit.echoKey,
+    ...(hit.harnessId ? { harnessId: hit.harnessId } : {}),
+    nativeSessionId: hit.nativeSessionId ?? parsedNativeId ?? hit.echoKey,
+    ...(hit.cwd ? { cwd: hit.cwd } : {}),
     ...(hit.title ? { title: hit.title } : {}),
     ...(hit.createdAt ? { createdAt: hit.createdAt } : {}),
     ...(hit.updatedAt ? { updatedAt: hit.updatedAt } : {}),

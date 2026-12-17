@@ -13,8 +13,20 @@ import {
   type indexClearInputSchema,
 } from "./types.js";
 
-const MAX_INDEX_ENTRIES = 500;
+export const MAX_INDEX_ENTRIES = 500;
 export const MAX_INDEX_TEXT_CHARS = 65_536;
+
+type RetentionEntry = Pick<EchoIndexEntry, "echoKey" | "updatedAt" | "createdAt"> & { indexedAt?: string };
+
+function indexRetentionTime(entry: RetentionEntry): string {
+  return entry.updatedAt ?? entry.createdAt ?? entry.indexedAt ?? "";
+}
+
+export function compareIndexRetention(a: RetentionEntry, b: RetentionEntry): number {
+  const byTime = indexRetentionTime(b).localeCompare(indexRetentionTime(a));
+  if (byTime || a.echoKey === b.echoKey) return byTime;
+  return a.echoKey < b.echoKey ? -1 : 1;
+}
 
 const storedSourcesSchema = z.looseObject({
   specVersion: z.string().regex(SPEC_VERSION_RE, "Unsupported specVersion."),
@@ -284,7 +296,7 @@ export class EchoesStore {
     }
     const keys = Object.keys(entries);
     if (keys.length > MAX_INDEX_ENTRIES) {
-      keys.sort((a, b) => (entries[b].updatedAt ?? entries[b].indexedAt).localeCompare(entries[a].updatedAt ?? entries[a].indexedAt));
+      keys.sort((a, b) => compareIndexRetention(entries[a], entries[b]));
       for (const stale of keys.slice(MAX_INDEX_ENTRIES)) delete entries[stale];
     }
     await writeJsonValidated(this.indexFile, storedIndexSchema, { specVersion: "1", entries });

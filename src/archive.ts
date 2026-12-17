@@ -10,9 +10,10 @@ import {
 } from "@hikoo-core/ai-law-contracts";
 import { readCatalog, readGroup, readUserTagsFile, readWorkspaceFile, resolveResourceUserTags, resolveWorkspaceArchived, type Harness, type WorkspaceEntry } from "@hikoo-core/ai-scroll-spec";
 import type { z } from "@hikoo-core/ai-tide-core";
+import { EchoesAutoIndexer, type EchoesAutoIndexerContext } from "./auto-indexer.js";
 import { extractPlainText, isRecordEnabled, matchesTagFilter, rankSearchHits } from "./search.js";
 import { groupSessionGenerations } from "./session-generations.js";
-import { sessionMeta, type EchoesStore } from "./store.js";
+import { compareIndexRetention, sessionMeta, type EchoesStore } from "./store.js";
 import {
   buildEchoKey,
   parseEchoKey,
@@ -21,6 +22,7 @@ import {
   type EchoCatalogResponse,
   type EchoHistoryResponse,
   type EchoIndexEntry,
+  type EchoIndexSyncInput,
   type EchoListResponse,
   type EchoMetaEntry,
   type EchoSearchResponse,
@@ -29,7 +31,6 @@ import {
   type EchoSourcesStatusResponse,
   type EchoWarning,
   type SourceKind,
-  type indexSyncInputSchema,
   type listInputSchema,
 } from "./types.js";
 
@@ -54,11 +55,16 @@ interface LoadedListState extends EchoListResponse {
 }
 
 export class EchoesArchive {
+  readonly indexer: EchoesAutoIndexer;
+
   constructor(
     readonly homeDir: string,
     readonly host: PluginHostBridge,
     readonly store: EchoesStore,
-  ) {}
+    indexing?: EchoesAutoIndexerContext,
+  ) {
+    this.indexer = new EchoesAutoIndexer(this, indexing);
+  }
 
   relayAvailable(): boolean {
     return this.host.listCapabilityProviders("groups").some(provider =>
@@ -137,6 +143,7 @@ export class EchoesArchive {
     }
     const { indexedCount: totalEntries, ...indexDates } = indexStats(indexed);
     return {
+      indexState: this.indexer.state,
       sources,
       index: { totalEntries, ...indexDates, ...(warning ? { corruptWarning: warning } : {}) },
       workspaces: catalog.workspaces.map((workspace) => ({
@@ -187,7 +194,7 @@ export class EchoesArchive {
 
   private async loadListState(
     params: ListInput,
-    options: { groupAware?: boolean } = {},
+    options: { groupAware?: boolean; nativeLimit?: number; compareItems?: typeof compareIndexRetention } = {},
   ): Promise<LoadedListState> {
     const groupAware = options.groupAware !== false;
     const [sources, notes, indexRead, cat, tagStore] = await Promise.all([
@@ -218,7 +225,7 @@ export class EchoesArchive {
       workspaceId: params.workspaceId,
       ...(scopeRuntimeByTarget ? { targetId: params.targetId } : {}),
       includeNative,
-      limit: params.limit,
+      limit: params.limit ?? (includeNative ? options.nativeLimit : undefined),
     });
 
     const warnings: EchoWarning[] = [...runtime.warnings];
@@ -285,7 +292,8 @@ export class EchoesArchive {
     } else {
       items.push(...enabledItems);
     }
-    items.sort((a, b) => (b.updatedAt ?? b.createdAt ?? "").localeCompare(a.updatedAt ?? a.createdAt ?? ""));
+    items.sort(options.compareItems ?? ((a, b) =>
+      (b.updatedAt ?? b.createdAt ?? "").localeCompare(a.updatedAt ?? a.createdAt ?? "")));
     return {
       items,
       tags: [...allTags].sort(),
@@ -300,7 +308,7 @@ export class EchoesArchive {
 
   async list(params: ListInput = {}): Promise<EchoListResponse> {
     const { items, tags, warnings } = await this.loadListState(params);
-    return { items, tags, warnings };
+    return { items, tags, warnings, indexState: this.indexer.state };
   }
 
   async resolveRecord(
@@ -446,7 +454,7 @@ export class EchoesArchive {
     const state = await this.loadListState({
       ...(params.sourceKind ? { sourceKind: params.sourceKind } : {}),
       ...(params.workspaceId ? { workspaceId: params.workspaceId } : {}),
-    });
+    }, { nativeLimit: 200 });
     const hits = rankSearchHits({
       query: params.query,
       items: state.items,
@@ -465,64 +473,38 @@ export class EchoesArchive {
     return { hits, warnings: state.warnings };
   }
 
-  async syncIndex({ workspaceId, targetId, sourceKind, force, limit }: z.infer<typeof indexSyncInputSchema> = {}) {
-    const cap = limit ?? 50;
-    const state = await this.loadListState(
-      {
-        workspaceId,
-        targetId,
-        sourceKind,
-        ...(sourceKind === "native" ? { limit: cap } : {}),
-      },
-      { groupAware: false },
-    );
-    if (state.timedOut) {
-      return { synced: 0, skipped: 0, failed: 0, warnings: state.warnings };
-    }
-    const updated: EchoIndexEntry[] = [];
-    let skipped = 0;
-    let failed = 0;
-    const syncWarnings: EchoWarning[] = [...state.warnings];
+  syncIndex(input: EchoIndexSyncInput = {}) {
+    return this.indexer.sync(input);
+  }
 
-    for (const item of state.items.slice(0, cap)) {
-      const prev = state.index[item.echoKey];
-      if (!force && prev && item.updatedAt && prev.updatedAt === item.updatedAt && prev.sourceKind === item.sourceKind) {
-        skipped += 1;
-        continue;
-      }
-      try {
-        const hist = await this.invokeRuntimeHistory({ ...this.buildPayloadForItem(item), limit: 40 });
-        const { text, snippet } = extractPlainText(hist.messages);
-        updated.push({
-          echoKey: item.echoKey,
-          sourceKind: item.sourceKind,
-          ...(item.recordId ? { recordId: item.recordId } : {}),
-          ...(item.predecessorRecordId ? { predecessorRecordId: item.predecessorRecordId } : {}),
-          ...(item.workspaceId ? { workspaceId: item.workspaceId } : {}),
-          ...(item.memberId ? { memberId: item.memberId } : {}),
-          ...(item.relayThreadId ? { relayThreadId: item.relayThreadId } : {}),
-          targetId: item.targetId,
-          nativeSessionId: item.nativeSessionId,
-          ...(item.title ? { title: item.title } : {}),
-          ...(item.createdAt ? { createdAt: item.createdAt } : {}),
-          ...(item.updatedAt ? { updatedAt: item.updatedAt } : {}),
-          indexedAt: new Date().toISOString(),
-          snippet,
-          text,
-        });
-      } catch {
-        failed += 1;
-        const label = item.title?.trim() || item.nativeSessionId;
-        syncWarnings.push({
-          code: "INDEX_SYNC_PARTIAL",
-          message: `「${label}」暂时读不到正文`,
-          sessionTitle: label,
-          targetId: item.targetId,
-        });
-      }
-    }
-    if (updated.length > 0) await this.store.upsertIndexEntries(updated);
-    return { synced: updated.length, skipped, failed, warnings: syncWarnings };
+  async indexCandidates({ workspaceId, targetId, sourceKind }: EchoIndexSyncInput) {
+    const { items, index, warnings, timedOut } = await this.loadListState(
+      { workspaceId, targetId, sourceKind },
+      { groupAware: false, nativeLimit: 200, compareItems: compareIndexRetention },
+    );
+    return { items, index, warnings, timedOut };
+  }
+
+  async readIndexEntry(item: EchoSessionItem): Promise<EchoIndexEntry> {
+    const hist = await this.invokeRuntimeHistory({ ...this.buildPayloadForItem(item), limit: 40 });
+    const { text, snippet } = extractPlainText(hist.messages);
+    return {
+      echoKey: item.echoKey,
+      sourceKind: item.sourceKind,
+      ...(item.recordId ? { recordId: item.recordId } : {}),
+      ...(item.predecessorRecordId ? { predecessorRecordId: item.predecessorRecordId } : {}),
+      ...(item.workspaceId ? { workspaceId: item.workspaceId } : {}),
+      ...(item.memberId ? { memberId: item.memberId } : {}),
+      ...(item.relayThreadId ? { relayThreadId: item.relayThreadId } : {}),
+      targetId: item.targetId,
+      nativeSessionId: item.nativeSessionId,
+      ...(item.title ? { title: item.title } : {}),
+      ...(item.createdAt ? { createdAt: item.createdAt } : {}),
+      ...(item.updatedAt ? { updatedAt: item.updatedAt } : {}),
+      indexedAt: new Date().toISOString(),
+      snippet,
+      text,
+    };
   }
 
   // I-5: strictly scoped to workspaceId so neither group lead nor secretary can read cross-workspace records.

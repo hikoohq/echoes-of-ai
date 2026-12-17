@@ -147,6 +147,12 @@ export function rankSearchHits(params: {
     return {
       echoKey: item.echoKey,
       sourceKind: item.sourceKind,
+      ...(byKey.has(item.echoKey) && {
+        live: true,
+        nativeSessionId: item.nativeSessionId,
+        ...(item.harnessId ? { harnessId: item.harnessId } : {}),
+        ...(item.cwd ? { cwd: item.cwd } : {}),
+      }),
       ...(derivedRecordId ? { recordId: derivedRecordId } : {}),
       ...(item.predecessorRecordId ? { predecessorRecordId: item.predecessorRecordId } : {}),
       ...(item.workspaceId ? { workspaceId: item.workspaceId } : {}),

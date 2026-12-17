@@ -102,8 +102,9 @@ export const indexSyncInputSchema = z.object({
   targetId: hikooIdSchema.optional(),
   sourceKind: z.enum(SOURCE_KINDS).optional(),
   force: z.boolean().optional(),
-  limit: z.number().int().min(1).max(100).optional(),
+  limit: z.number().int().min(1).max(500).optional(),
 });
+export type EchoIndexSyncInput = z.infer<typeof indexSyncInputSchema>;
 
 export const indexClearInputSchema = z.strictObject({
   workspaceId: hikooIdSchema.optional(),
@@ -212,6 +213,16 @@ export interface EchoWarning {
   targetId?: string;
 }
 
+export interface EchoIndexState {
+  running: boolean;
+  mode?: "auto" | "manual";
+  processed: number;
+  total: number;
+  synced: number;
+  failed: number;
+  lastCompletedAt?: string;
+}
+
 export interface EchoWorkspaceSourceStatus {
   id: string;
   name: string;
@@ -230,6 +241,7 @@ export interface EchoTargetSourceStatus {
 }
 
 export interface EchoSourcesStatusResponse {
+  indexState?: EchoIndexState;
   sources: EchoSourcesConfig;
   index: {
     totalEntries: number;
@@ -248,6 +260,10 @@ export interface EchoSourcesStatusResponse {
 export interface EchoSearchHit {
   echoKey: string;
   sourceKind: SourceKind;
+  live?: boolean;
+  nativeSessionId?: string;
+  harnessId?: string;
+  cwd?: string;
   recordId?: string;
   predecessorRecordId?: string;
   workspaceId?: string;
@@ -280,6 +296,7 @@ export interface EchoListResponse {
   items: EchoSessionItem[];
   tags: string[];
   warnings: EchoWarning[];
+  indexState?: EchoIndexState;
 }
 
 export interface EchoSearchResponse {

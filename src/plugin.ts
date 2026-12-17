@@ -1,7 +1,9 @@
+import { isDeepStrictEqual } from "node:util";
 import { registerErrorRefs, type HistorianFeatureMode, type PluginModule } from "@hikoo-core/ai-law-contracts";
 import { resolveHikooHome } from "@hikoo-core/ai-scroll-spec";
 import { definePlugin, rpcMethod } from "@hikoo-core/ai-tide-core/plugin";
-import { EchoesArchive } from "./archive.js";
+import { EchoesArchive, RELAY_PLUGIN } from "./archive.js";
+import type { EchoesAutoIndexOptions } from "./auto-indexer.js";
 import { PLUGIN_MANIFEST } from "./contract.js";
 import { PLUGIN_ERROR_REGISTRY } from "./error-registry.js";
 import { EchoesHandoff } from "./handoff.js";
@@ -36,24 +38,66 @@ const WRITTEN_PLUGIN_ACCESS = {
 const WORKSPACE_READ_FORBIDDEN = "Workspace member context requires the host or official project-group plugin.";
 
 export const createEchoesOfAiPlugin = (
-  { historianMode }: { historianMode?: HistorianFeatureMode } = {},
-): PluginModule => definePlugin(PLUGIN_MANIFEST, (context, kit) => {
+  { historianMode, autoIndex = {} }: { historianMode?: HistorianFeatureMode; autoIndex?: EchoesAutoIndexOptions | false } = {},
+): PluginModule => definePlugin(PLUGIN_MANIFEST, async (context, kit) => {
   const homeDir = resolveHikooHome(context.homeDir);
   const store = new EchoesStore(
     homeDir,
     (id, tags) => context.host.callCapability<string[]>("hikoo.core", "tags.set", { kind: "session", id, tags }, { pluginId: "vortex.core" }),
     context.logger,
   );
-  const archive = new EchoesArchive(homeDir, context.host, store);
-  const historian = new EchoesHistorian(archive, event => kit.events.emit("changed", event), historianMode);
+  const warnSources = (error: unknown) => context.logger.warn("Could not read session sources.", { error: String(error) });
+  let sourceSnapshot = await store.readSources().catch((error) => { warnSources(error); return undefined; });
   const write = <T>(operation: () => Promise<T>) => kit.queue.run("archive", operation);
+  const archive = new EchoesArchive(homeDir, context.host, store, {
+    autoIndex,
+    write,
+    changed: (event) => kit.events.emit("changed", event),
+    onError: (error) => context.logger.warn("Background session indexing failed.", { error: String(error) }),
+  });
+  const { indexer } = archive;
+  const historian = new EchoesHistorian(archive, event => kit.events.emit("changed", event), historianMode);
+  const sessionChanged = (recordId?: string) => {
+    if (recordId) indexer.markDirty(`rec:${recordId}`);
+    else indexer.request();
+  };
   const handoff = new EchoesHandoff(
-    context.host, archive, event => kit.events.emit("changed", event),
-    (from, to) => write(() => store.migrateNativeEntry(from, to)),
+    context.host, archive, (event) => {
+      sessionChanged(event.recordId);
+      kit.events.emit("changed", event);
+    },
+    async (from, to) => {
+      await indexer.mutate("migrate", () => store.migrateNativeEntry(from, to));
+      indexer.markDirty(to);
+    },
   );
+
+  kit.events.onTopic(`${RELAY_PLUGIN}.changed`, (payload) => {
+    const event = payload as Record<string, unknown> | undefined;
+    if (event?.listPrefsChanged && !Object.entries(event).some(([key, value]) => key !== "listPrefsChanged" && key.endsWith("Changed") && value === true)) return;
+    indexer.request();
+  });
+  kit.events.onTopic("opendata.changed", (payload) => {
+    const event = payload as { kind?: string; id?: string } | undefined;
+    if (event?.kind === "echoes" && event.id === "sources") {
+      void indexer.mutate("sources", () => store.readSources(), (sources) => {
+        if (isDeepStrictEqual(sources, sourceSnapshot)) return false;
+        sourceSnapshot = sources;
+        return true;
+      }).catch(warnSources);
+    } else if (event?.kind === "workspace" || event?.kind === "harness") {
+      indexer.request();
+    }
+  });
+  kit.events.onTopic("harness.session.event", (payload) => {
+    const event = payload as { event?: { type?: string } } | undefined;
+    if (event?.event?.type === "turn-completed" || event?.event?.type === "session-closed") indexer.request();
+  });
 
   kit.onDispose(() => handoff.dispose());
   kit.onDispose(() => historian.dispose());
+  kit.onDispose(() => indexer.dispose());
+  indexer.start();
 
   return {
     methods: kit.rpc({
@@ -92,9 +136,9 @@ export const createEchoesOfAiPlugin = (
         access: "ownUi",
         forbiddenMessage: OWN_UI_FORBIDDEN,
         input: sourcesPatchSchema,
-        handler: (p) => write(async () => {
+        handler: (p) => indexer.mutate("sources", async () => {
           const sources = await store.writeSources(p);
-          kit.events.emit("changed", { sourcesChanged: true });
+          sourceSnapshot = sources;
           return sources;
         }),
       }),
@@ -113,21 +157,13 @@ export const createEchoesOfAiPlugin = (
         access: "ownUi",
         forbiddenMessage: OWN_UI_FORBIDDEN,
         input: indexSyncInputSchema,
-        handler: (p) => write(async () => {
-          const result = await archive.syncIndex(p);
-          kit.events.emit("changed", { indexChanged: true });
-          return result;
-        }),
+        handler: (p) => archive.syncIndex(p),
       }),
       "echoes.index.clear": rpcMethod({
         access: "ownUi",
         forbiddenMessage: OWN_UI_FORBIDDEN,
         input: indexClearInputSchema,
-        handler: (p) => write(async () => {
-          const result = await store.clearIndex(p);
-          kit.events.emit("changed", { indexChanged: true });
-          return result;
-        }),
+        handler: (p) => indexer.mutate("clear", () => store.clearIndex(p)),
       }),
       "echoes.continue": rpcMethod({
         access: "ownUi",
@@ -135,7 +171,10 @@ export const createEchoesOfAiPlugin = (
         input: continueInputSchema,
         handler: async (p) => {
           const result = await handoff.continueSession(p);
-          if (!result.started) kit.events.emit("changed", { sessionChanged: true, recordId: result.recordId });
+          if (!result.started) {
+            sessionChanged(result.recordId);
+            kit.events.emit("changed", { sessionChanged: true, recordId: result.recordId });
+          }
           return result;
         },
       }),
@@ -153,7 +192,11 @@ export const createEchoesOfAiPlugin = (
       }),
       "echoes.handoff.toRelay": rpcMethod({
         access: "ownUi", forbiddenMessage: OWN_UI_FORBIDDEN, input: handoffToRelayInputSchema,
-        handler: (p) => handoff.handoffToRelay(p),
+        handler: async (p) => {
+          const result = await handoff.handoffToRelay(p);
+          indexer.request();
+          return result;
+        },
       }),
       "echoes.historian.distill": rpcMethod({
         access: "ownUi",

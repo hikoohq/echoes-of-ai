@@ -1,19 +1,21 @@
 import { strict as assert } from "node:assert";
 import { EventEmitter, once } from "node:events";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   forbidden, HISTORIAN_COMING_SOON_CODE, notFound, unavailable, type HarnessMessage, type HistorianJobSnapshot, type HistorianSource, type KnowledgeEntryDetail,
   type PluginHostBridge, type RpcCallContext, type SessionRecordSummary,
 } from "@hikoo-core/ai-law-contracts";
 import { createWorkspace, globalKnowledgeDir, normalizeUserTags, patchGlobalHistorianConfig, readUserTagsFile, userTagKey, userTagsPath, writeGroup, writeResource, writeWorkspaceFile } from "@hikoo-core/ai-scroll-spec";
 import { PLUGIN_ID } from "./contract.js";
+import type { EchoesAutoIndexOptions } from "./auto-indexer.js";
 import { createEchoesOfAiPlugin, echoesOfAiPlugin } from "./plugin.js";
 import { groupSessionGenerations } from "./session-generations.js";
 import { EchoesStore } from "./store.js";
-import type { EchoCatalogResponse, EchoContinueResponse, EchoHandoffToRelayResponse, EchoHistorianConfigResponse, EchoHistoryResponse, EchoListResponse,
+import type { EchoCatalogResponse, EchoContinueResponse, EchoHandoffToRelayResponse, EchoHistorianConfigResponse, EchoHistoryResponse, EchoIndexState, EchoListResponse,
   EchoSearchResponse, EchoTurnOutcome, EchoSourcesStatusResponse, HandoffPreviewResponse } from "./types.js";
 
 const UI: RpcCallContext = { callerKind: "ui", callerId: PLUGIN_ID };
@@ -25,14 +27,20 @@ const NATIVE: SessionRecordSummary = { sourceKind: "native", targetId: "codex-cl
 const message = (id: string, text: string): HarnessMessage => ({ id, role: "assistant", parts: [{ type: "text", text }] });
 
 type Handler = (method: string, params: Record<string, unknown>) => unknown;
-const enabledPlugin = createEchoesOfAiPlugin({ historianMode: "enabled" });
+const enabledPlugin = createEchoesOfAiPlugin({ historianMode: "enabled", autoIndex: false });
 
 async function fixture(t: TestContext, records: SessionRecordSummary[], handle?: Handler, relay = false, module = enabledPlugin) {
   const home = await mkdtemp(join(tmpdir(), "hikoo-echoes-")), dataDir = join(home, "echoes");
   const requests: Array<{ method: string; params: Record<string, unknown> }> = [];
   const events = new EventEmitter();
+  const hostEvents = new EventEmitter();
   const host = {
-    emitEvent: events.emit.bind(events), onEvent: () => () => undefined, listCapabilities: () => [],
+    emitEvent: events.emit.bind(events),
+    onEvent(topic: string, listener: (payload: unknown) => void) {
+      hostEvents.on(topic, listener);
+      return () => hostEvents.off(topic, listener);
+    },
+    listCapabilities: () => [],
     listCapabilityProviders: () => [{ pluginId: relay ? GROUPS.callerId : "fixture.decoy",
       capability: { name: "groups", version: 1, methods: ["relay.importHandoff", "historian.jobs.enqueueEchoes"] } }],
     async callCapability(capability: string, method: string, params: Record<string, unknown> = {}, options?: { pluginId: string }) {
@@ -54,11 +62,20 @@ async function fixture(t: TestContext, records: SessionRecordSummary[], handle?:
       }
       assert.equal(capability, "harness.runtime");
       if (method === "sessions.listRecords") {
-        return { items: records.filter((row) =>
+        const items = records.filter((row) =>
           (!params.workspaceId || row.workspaceId === params.workspaceId) &&
           (!params.targetId || row.targetId === params.targetId) &&
           (params.includeNative !== false || row.sourceKind !== "native"),
-        ), warnings: [] };
+        );
+        const limit = typeof params.limit === "number" ? params.limit : undefined;
+        if (!params.includeNative) return { items: items.slice(0, limit ?? items.length), warnings: [] };
+        const perTarget = new Map<string, number>();
+        return { items: items.filter(({ sourceKind, targetId }) => {
+          if (sourceKind !== "native") return true;
+          const seen = (perTarget.get(targetId) ?? 0) + 1;
+          perTarget.set(targetId, seen);
+          return seen <= (limit ?? 50);
+        }), warnings: [] };
       }
       if (method === "harness.listAdapters" && !handle) return [];
       if (handle) return handle(method, params);
@@ -75,7 +92,7 @@ async function fixture(t: TestContext, records: SessionRecordSummary[], handle?:
   t.after(async () => { await plugin.dispose?.(); await rm(home, { recursive: true, force: true }); });
   const call = async <T>(method: string, params: Record<string, unknown> = {}, caller = UI) =>
     await plugin.methods!["echoes." + method](params, caller) as T;
-  return { home, dataDir, requests, call, events, dispose: () => plugin.dispose?.() };
+  return { home, dataDir, requests, call, events, hostEvents, dispose: () => plugin.dispose?.() };
 }
 
 test("I-5 scoped context and search enforce workspace and caller authority", async (t) => {
@@ -672,4 +689,412 @@ test("R2 search filters complete groups and dedupes before limit; syncIndex enfo
   const seatGroup = rebuiltGroups.find((g) => g.generations.some((gen) => gen.echoKey === "rec:sibling-new"));
   assert.equal(seatGroup?.generations.length, 2);
   assert.equal(seatGroup?.generations.some((gen) => gen.targetId === "engine-target"), true);
+});
+
+type EchoFixture = Awaited<ReturnType<typeof fixture>>;
+
+function indexingFixture(t: TestContext, records: SessionRecordSummary[], options: EchoesAutoIndexOptions = {}, handle?: Handler) {
+  return fixture(t, records, handle, false, createEchoesOfAiPlugin({
+    autoIndex: { initialDelayMs: 60_000, debounceMs: 5, batchDelayMs: 0, ...options },
+  }));
+}
+
+function observeIndex(f: EchoFixture) {
+  const changes: Array<{ indexState: EchoIndexState; indexChanged?: boolean; sourcesChanged?: boolean }> = [];
+  f.events.on(PLUGIN_ID + ".changed", (change) => { if (change.indexState) changes.push(change); });
+  return changes;
+}
+
+function scan(f: EchoFixture) {
+  f.hostEvents.emit("opendata.changed", { kind: "workspace" });
+}
+
+function notifySources(f: EchoFixture) {
+  f.hostEvents.emit("opendata.changed", { kind: "echoes", id: "sources" });
+}
+
+function requestCount(f: EchoFixture, method: string) {
+  return f.requests.filter((request) => request.method === method).length;
+}
+
+async function waitFor(condition: () => boolean, description: string) {
+  const deadline = Date.now() + 5_000;
+  while (!condition()) {
+    assert.ok(Date.now() < deadline, description);
+    await delay(5);
+  }
+}
+
+function pauseRead(t: TestContext) {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => { release = resolve; });
+  t.after(() => release());
+  return { pending, release };
+}
+
+function indexRows(count: number, sourceKind: "native" | "standalone" = "standalone"): SessionRecordSummary[] {
+  return Array.from({ length: count }, (_, i) => ({
+    sourceKind,
+    ...(sourceKind === "standalone" && { recordId: `row-${i}` }),
+    targetId: "codex-cli",
+    nativeSessionId: `row-${i}`,
+    title: `Session ${i}`,
+    updatedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, -i)).toISOString(),
+  }));
+}
+
+test("startup indexes past the native list limit and search distinguishes live and deleted sessions", async (t) => {
+  const records = [...indexRows(66, "native"), WORKSPACE, SOLO];
+  const f = await indexingFixture(t, records, { initialDelayMs: 0 });
+  Object.assign(records[65], { harnessId: "codex", cwd: f.home });
+  const changes = observeIndex(f);
+  const list = await f.call<EchoListResponse>("list", { includeNative: false, limit: 1 });
+  assert.deepEqual(list.items.map(({ echoKey }) => echoKey), ["rec:r-a"]);
+  assert.ok(f.requests.some(({ method, params }) => method === "sessions.listRecords" && params.includeNative === false && params.limit === 1));
+  await waitFor(() => changes.some(({ indexState }) => !indexState.running && indexState.synced === records.length), "startup indexing completed");
+  assert.ok(f.requests.some(({ method, params }) => method === "sessions.listRecords" && params.includeNative === true && params.limit === 200));
+  assert.equal(changes[0]?.indexChanged, undefined);
+  assert.ok(changes.filter(({ indexChanged }) => indexChanged).length > 1);
+  assert.equal(changes.at(-1)?.indexChanged, undefined);
+  const defaultList = await f.call<EchoListResponse>("list");
+  assert.equal(defaultList.indexState?.running, false);
+  assert.equal(defaultList.items.filter(({ sourceKind }) => sourceKind === "native").length, 50);
+  assert.ok(!defaultList.items.some(({ nativeSessionId }) => nativeSessionId === "row-65"));
+  const reads = requestCount(f, "sessions.listRecords");
+  assert.equal((await f.call<EchoSourcesStatusResponse>("sources.status")).indexState?.synced, records.length);
+  assert.equal(requestCount(f, "sessions.listRecords"), reads);
+  const indexed = records.length;
+  records.splice(records.indexOf(SOLO), 1);
+  const { hits } = await f.call<EchoSearchResponse>("search", { query: "fixture passage", limit: 100 });
+  assert.equal(hits.length, indexed);
+  const live = hits.find(({ echoKey }) => echoKey === "nat:codex-cli:row-65");
+  assert.ok(live);
+  assert.deepEqual([live.live, live.matchField, live.nativeSessionId, live.harnessId, live.cwd], [true, "content", "row-65", "codex", f.home]);
+  const deleted = hits.find(({ echoKey }) => echoKey === "rec:r-solo");
+  assert.ok(deleted);
+  assert.notEqual(deleted.live, true);
+});
+
+test("stable archives above capacity do no history work or refresh on periodic scans", async (t) => {
+  const f = await indexingFixture(t, indexRows(520), { initialDelayMs: 0, intervalMs: 40, batchSize: 50 });
+  const changes = observeIndex(f);
+  await waitFor(() => changes.some(({ indexState }) => !indexState.running && indexState.synced === 500), "first retention window indexed");
+  const eventCount = changes.length;
+  await waitFor(() => requestCount(f, "sessions.listRecords") >= 3, "a second scan settled and the next poll started");
+  assert.equal(requestCount(f, "sessions.history"), 500);
+  assert.equal(changes.length, eventCount);
+  assert.equal((await f.call<EchoSourcesStatusResponse>("sources.status")).index.totalEntries, 500);
+});
+
+function rowsWithCreatedAt(count: number) {
+  return indexRows(count).map(({ updatedAt, ...row }) => ({ ...row, createdAt: updatedAt }));
+}
+
+async function assertQuietScans(f: EchoFixture, changes: ReturnType<typeof observeIndex>, rounds: number) {
+  const indexFile = join(f.dataDir, "index.json");
+  const saved = await stat(indexFile);
+  const reads = requestCount(f, "sessions.history");
+  const events = changes.length;
+  const firstScan = requestCount(f, "sessions.listRecords");
+  // Starting the next single-flight scan proves the preceding one has drained.
+  for (let i = 1; i <= rounds + 1; i++) {
+    scan(f);
+    await waitFor(() => requestCount(f, "sessions.listRecords") >= firstScan + i, "quiet scan reached enumeration");
+  }
+  const after = await stat(indexFile);
+  assert.equal(requestCount(f, "sessions.history"), reads);
+  assert.equal(changes.length, events);
+  assert.deepEqual([after.ino, after.mtimeMs], [saved.ino, saved.mtimeMs]);
+}
+
+test("a new session without updatedAt replaces the oldest entry in a full index", async (t) => {
+  const records = rowsWithCreatedAt(500);
+  const f = await indexingFixture(t, records);
+  await f.call("index.sync");
+  records.push({ ...SOLO, createdAt: "2026-02-01T00:00:00.000Z" });
+  const changes = observeIndex(f);
+  scan(f);
+  await waitFor(() => changes.some(({ indexState }) => !indexState.running && indexState.synced === 1), "newest session indexed");
+  const store = new EchoesStore(f.home, async (_key, tags) => tags);
+  const entries = await store.readIndex();
+  assert.equal(Object.keys(entries).length, 500);
+  assert.ok(entries["rec:r-solo"] && entries["rec:row-0"]);
+  assert.equal(entries["rec:row-499"], undefined);
+  const { hits } = await f.call<EchoSearchResponse>("search", { query: "fixture passage r-solo" });
+  assert.deepEqual(hits.map(({ echoKey }) => echoKey), ["rec:r-solo"]);
+  await assertQuietScans(f, changes, 1);
+});
+
+test("a full index of tied creation times stays stable across three scans and reordered records", async (t) => {
+  const [firstByKey, ...records] = rowsWithCreatedAt(501).map((row, i) => ({
+    ...row, recordId: `tie-${String(i).padStart(3, "0")}`, createdAt: "2026-01-01T00:00:00.000Z",
+  }));
+  records.reverse();
+  const f = await indexingFixture(t, records);
+  await f.call("index.sync");
+  const changes = observeIndex(f);
+  records.push(firstByKey);
+  scan(f);
+  await waitFor(() => changes.some(({ indexState }) => !indexState.running && indexState.synced === 1), "tie-break replaced the last key");
+  const entries = await new EchoesStore(f.home, async (_key, tags) => tags).readIndex();
+  assert.ok(entries["rec:tie-000"] && entries["rec:tie-499"]);
+  assert.equal(entries["rec:tie-500"], undefined);
+  records.reverse();
+  await assertQuietScans(f, changes, 3);
+});
+
+test("a full window of newer cache-only entries excludes older live entries on repeat scans", async (t) => {
+  const records = rowsWithCreatedAt(500);
+  const f = await indexingFixture(t, records);
+  await f.call("index.sync");
+  const cutoffTime = records[499].createdAt;
+  records.splice(0, records.length,
+    { ...SOLO, createdAt: "2025-01-01T00:00:00.000Z" },
+    { ...SOLO, recordId: "z-equal-time", nativeSessionId: "z-equal-time", createdAt: cutoffTime },
+  );
+  await assertQuietScans(f, observeIndex(f), 2);
+});
+
+test("completion events debounce and refresh a record whose timestamps did not change", async (t) => {
+  const pendingRead = pauseRead(t);
+  let passage = "original";
+  const bodyReads: string[] = [];
+  const f = await indexingFixture(t, [SOLO], {}, async (method) => {
+    switch (method) {
+      case "sessions.resume": return { id: "resume", recordId: SOLO.recordId, nativeSessionId: SOLO.nativeSessionId, targetId: SOLO.targetId };
+      case "harness.send": passage += " new"; return { accepted: true, complete: true };
+      case "harness.closeSession": return {};
+      case "sessions.history": {
+        const captured = passage;
+        bodyReads.push(captured);
+        if (bodyReads.length === 2) await pendingRead.pending;
+        return { messages: [message("m", captured)] };
+      }
+      default: assert.fail(method);
+    }
+  });
+  await f.call("index.sync");
+  const changes = observeIndex(f);
+  const scans = () => f.requests.filter(({ method, params }) => method === "sessions.listRecords" && params.limit === 200).length;
+  const originalScans = scans();
+  f.hostEvents.emit(`${GROUPS.callerId}.changed`, { listPrefsChanged: true });
+  f.hostEvents.emit("opendata.changed", { kind: "identity" });
+  await delay(20);
+  assert.equal(scans(), originalScans);
+
+  let completions = 0;
+  f.events.on(PLUGIN_ID + ".changed", (event) => {
+    if (!event.completed) return;
+    completions++;
+    scan(f);
+    f.hostEvents.emit("harness.session.event", { event: { type: "turn-completed" } });
+    f.hostEvents.emit(`${GROUPS.callerId}.changed`, { groupChanged: true });
+  });
+  const continueTurn = () => f.call("continue", { echoKey: "rec:r-solo", prompt: "append" });
+  await continueTurn();
+  await waitFor(() => bodyReads.length === 2, "completion started a refresh of the existing record");
+  assert.equal(scans(), originalScans + 1);
+  await continueTurn();
+  await waitFor(() => completions === 2, "new completion while its older history read was pending");
+  pendingRead.release();
+  await waitFor(() => changes.filter(({ indexState }) => !indexState.running).length >= 2, "both dirty versions were indexed");
+  assert.deepEqual(bodyReads, ["original", "original new", "original new new"]);
+  const { hits } = await f.call<EchoSearchResponse>("search", { query: "new new" });
+  assert.deepEqual(hits.map(({ echoKey }) => echoKey), ["rec:r-solo"]);
+});
+
+test("clearing after a source save drops queued work and delayed file echoes", async (t) => {
+  const records = [SOLO];
+  const f = await indexingFixture(t, records);
+  const assertStillClear = async (reads: number) => {
+    await delay(25);
+    assert.equal(requestCount(f, "sessions.history"), reads);
+    assert.equal((await f.call<EchoSourcesStatusResponse>("sources.status")).index.totalEntries, 0);
+  };
+
+  await f.call("index.sync");
+  const saved = f.call("sources.set", { includeNative: false });
+  const cleared = f.call("index.clear");
+  await saved;
+  assert.deepEqual(await cleared, { cleared: 1, remaining: 0 });
+  await assertStillClear(1);
+
+  await f.call("index.sync");
+  await f.call("sources.set", { includeNative: true });
+  assert.deepEqual(await f.call("index.clear"), { cleared: 1, remaining: 0 });
+  notifySources(f);
+  await assertStillClear(2);
+
+  const changes = observeIndex(f);
+  records.push(WORKSPACE);
+  scan(f);
+  await waitFor(() => changes.some(({ indexState }) => !indexState.running && indexState.synced === 2), "new session triggered a fresh scan");
+  const { hits } = await f.call<EchoSearchResponse>("search", { query: "fixture passage r-a" });
+  assert.deepEqual(hits.map(({ echoKey }) => echoKey), ["rec:r-a"]);
+});
+
+test("an external sources save invalidates in-flight and queued requests before rescanning", async (t) => {
+  const held = pauseRead(t);
+  const f = await indexingFixture(t, [...indexRows(2), WORKSPACE], {}, async (_method, params) => {
+    if (params.recordId === "row-0") await held.pending;
+    return { messages: [message("m", String(params.recordId))] };
+  });
+  const changes = observeIndex(f);
+  const inFlight = f.call("index.sync", { sourceKind: "standalone" });
+  await waitFor(() => requestCount(f, "sessions.history") === 1, "old history read entered");
+  const queued = f.call("index.sync", { sourceKind: "standalone", force: true });
+  const store = new EchoesStore(f.home, async (_key, tags) => tags);
+  await store.writeSources({ includeStandalone: false });
+  notifySources(f);
+  await waitFor(() => changes.some(({ sourcesChanged }) => sourcesChanged), "external change invalidated the old scan");
+  assert.equal(changes.find(({ sourcesChanged }) => sourcesChanged)?.indexState.running, false);
+  held.release();
+  const empty = { synced: 0, skipped: 0, failed: 0, warnings: [] };
+  assert.deepEqual(await Promise.all([inFlight, queued]), [empty, empty]);
+  await waitFor(() => changes.some(({ indexState }) => !indexState.running && indexState.mode === "auto" && indexState.synced === 1), "new settings took effect");
+  assert.deepEqual(f.requests.filter(({ method }) => method === "sessions.history").map(({ params }) => params.recordId), ["row-0", "r-a"]);
+  assert.deepEqual(Object.keys(await store.readIndex()), ["rec:r-a"]);
+});
+
+test("archive changes fence stale batches and manual sync can preempt automatic work", async (t) => {
+  await t.test("clear drops the old rerun and a queued manual request", async (sub) => {
+    const held = pauseRead(sub);
+    const f = await indexingFixture(sub, [SOLO], {}, async () => {
+      await held.pending;
+      return { messages: [message("m", "cleared history")] };
+    });
+    const changes = observeIndex(f);
+    scan(f);
+    await waitFor(() => requestCount(f, "sessions.history") === 1, "background history read entered");
+    scan(f);
+    const queued = f.call("index.sync", { force: true });
+    assert.deepEqual(await f.call("index.clear"), { cleared: 0, remaining: 0 });
+    assert.equal(changes.find(({ indexChanged }) => indexChanged)?.indexState.running, false);
+    held.release();
+    assert.deepEqual(await queued, { synced: 0, skipped: 0, failed: 0, warnings: [] });
+    await delay(25);
+    assert.equal(requestCount(f, "sessions.listRecords"), 1);
+    assert.equal((await f.call<EchoSourcesStatusResponse>("sources.status")).index.totalEntries, 0);
+  });
+
+  await t.test("an interrupted manual sync reports only the batch committed before clear", async (sub) => {
+    const held = pauseRead(sub);
+    const f = await indexingFixture(sub, indexRows(2), { manualBatchSize: 1 }, async (_method, params) => {
+      if (params.recordId === "row-1") await held.pending;
+      return { messages: [message("m", String(params.recordId))] };
+    });
+    const manual = f.call("index.sync");
+    await waitFor(() => requestCount(f, "sessions.history") === 2, "first manual batch committed and second read stopped");
+    assert.deepEqual(await f.call("index.clear"), { cleared: 1, remaining: 0 });
+    held.release();
+    assert.deepEqual(await manual, { synced: 1, skipped: 0, failed: 0, warnings: [] });
+    assert.equal((await f.call<EchoSourcesStatusResponse>("sources.status")).index.totalEntries, 0);
+  });
+
+  await t.test("disabling a source fences old reads and scans with the new settings", async (sub) => {
+    const held = pauseRead(sub);
+    const f = await indexingFixture(sub, [SOLO], {}, async () => {
+      await held.pending;
+      return { messages: [message("m", "disabled history")] };
+    });
+    const changes = observeIndex(f);
+    scan(f);
+    await waitFor(() => requestCount(f, "sessions.history") === 1, "background history read entered");
+    scan(f);
+    await f.call("sources.set", { includeStandalone: false });
+    assert.equal(changes.find(({ sourcesChanged }) => sourcesChanged)?.indexState.running, false);
+    held.release();
+    await waitFor(() => requestCount(f, "sessions.listRecords") === 2, "re-scan after changing sources");
+    const status = await f.call<EchoSourcesStatusResponse>("sources.status");
+    assert.deepEqual([status.standalone.enabled, status.index.totalEntries, requestCount(f, "sessions.history")], [false, 0, 1]);
+  });
+
+  await t.test("migration keeps the source key from being written back", async (sub) => {
+    const held = pauseRead(sub);
+    const native = { ...NATIVE };
+    const registered = { ...native, sourceKind: "standalone" as const, recordId: "r-attached" };
+    const records = [native];
+    let pauseNative = false;
+    const f = await indexingFixture(sub, records, {}, async (method, params) => {
+      switch (method) {
+        case "harness.listAdapters": return [];
+        case "sessions.open":
+          records.splice(0, 1, registered);
+          return { ...registered, id: "attached" };
+        case "harness.closeSession": return {};
+        case "sessions.history":
+          if (pauseNative && params.nativeSessionId) await held.pending;
+          return { messages: [message("m", "attached history")] };
+        default: assert.fail(method);
+      }
+    });
+    await writeResource(f.home, "harness", "codex", {
+      specVersion: "1", id: "codex", name: "Codex", targetId: native.targetId, entryPath: join(f.home, "codex"),
+    });
+    await f.call("index.sync");
+    native.updatedAt = "2026-12-11T00:00:00.000Z";
+    pauseNative = true;
+    const changes = observeIndex(f);
+    scan(f);
+    await waitFor(() => requestCount(f, "sessions.history") === 2, "old native refresh entered");
+    await f.call("continue", { echoKey: "nat:codex-cli:native-ext", cwd: f.home });
+    assert.equal((await f.call<EchoSourcesStatusResponse>("sources.status")).index.totalEntries, 0);
+    held.release();
+    await waitFor(() => changes.some(({ indexState }) => !indexState.running && indexState.synced === 1), "registered key indexed");
+    const store = new EchoesStore(f.home, async (_key, tags) => tags);
+    assert.deepEqual(Object.keys(await store.readIndex()), ["rec:r-attached"]);
+  });
+
+  await t.test("manual requests interrupt the batch delay and apply limits after skipping", { timeout: 5_000 }, async (sub) => {
+    const f = await indexingFixture(sub, indexRows(3), { batchSize: 1, batchDelayMs: 60_000 });
+    const changes = observeIndex(f);
+    scan(f);
+    await waitFor(() => changes.some(({ indexChanged }) => indexChanged), "first batch committed");
+    assert.deepEqual(await f.call("index.sync", { limit: 1 }), { synced: 1, skipped: 1, failed: 0, warnings: [] });
+    assert.deepEqual(f.requests.filter(({ method }) => method === "sessions.history").map(({ params }) => params.recordId), ["row-0", "row-1"]);
+  });
+});
+
+test("a limited manual sync resumes the preempted automatic scan after settling", async (t) => {
+  const held = pauseRead(t);
+  let first = true;
+  const f = await indexingFixture(t, indexRows(66), {}, async (_method, params) => {
+    if (first) {
+      first = false;
+      await held.pending;
+    }
+    return { messages: [message("m", String(params.recordId))] };
+  });
+  const changes = observeIndex(f);
+  scan(f);
+  await waitFor(() => requestCount(f, "sessions.history") === 1, "automatic history read entered");
+  const manual = f.call("index.sync", { limit: 1 });
+  held.release();
+  assert.deepEqual(await manual, { synced: 1, skipped: 0, failed: 0, warnings: [] });
+  await waitFor(() => changes.some(({ indexState }) => !indexState.running && indexState.mode === "auto" && indexState.synced === 65), "remaining automatic work completed");
+  assert.equal(requestCount(f, "sessions.listRecords"), 3);
+  assert.equal((await f.call<EchoSourcesStatusResponse>("sources.status")).index.totalEntries, 66);
+});
+
+test("dispose drains the current read and cancels pending work without writing a late index", async (t) => {
+  const held = pauseRead(t);
+  const f = await indexingFixture(t, [SOLO], { intervalMs: 30 }, async () => {
+    await held.pending;
+    return { messages: [message("m", "late history")] };
+  });
+  scan(f);
+  await waitFor(() => requestCount(f, "sessions.history") === 1, "background history read entered");
+  scan(f);
+  const preempting = f.call("index.sync", { limit: 1 });
+  let drained = false;
+  const disposed = Promise.resolve(f.dispose()).then(() => { drained = true; });
+  await delay(5);
+  assert.equal(drained, false);
+  held.release();
+  await disposed;
+  assert.deepEqual(await preempting, { synced: 0, skipped: 0, failed: 0, warnings: [] });
+  scan(f);
+  await delay(40);
+  assert.equal(requestCount(f, "sessions.listRecords"), 1);
+  await assert.rejects(readFile(join(f.dataDir, "index.json")), { code: "ENOENT" });
 });
