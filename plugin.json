@@ -3,7 +3,7 @@
   "protocolMajor": 1,
   "id": "hikoo.echoes-of-ai",
   "name": "AI的回响 · Echoes of AI",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "kind": "composite",
   "description": "Session history archive, full-text search, continuation, handoff, and workspace-scoped context reads.",
   "platforms": [
