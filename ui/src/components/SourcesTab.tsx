@@ -160,8 +160,8 @@ export const SourcesTab = memo(function SourcesTab({
         key: "standalone",
         kind: "standalone",
         title: sourceLabel("standalone"),
-        subtitle: t("echoes.sources.standaloneSub", "通过 Hikoo 独立运行的外部记录；停用后仅从列表隐藏并跳过索引。"),
-        meta: t("echoes.sources.standaloneMeta", "Hikoo 独立记录"),
+        subtitle: t("echoes.sources.standaloneSub", "通过 Hikoo 独立启动的会话记录；停用后仅从列表隐藏并跳过索引。"),
+        meta: t("echoes.sources.standaloneMeta", "来源 · 独立会话"),
         enabled: includeStandalone,
         effectiveEnabled: includeStandalone,
         savedEffectiveEnabled: savedIncludeStandalone,
@@ -177,7 +177,7 @@ export const SourcesTab = memo(function SourcesTab({
           kind: "workspace" as const,
           title: ws.name,
           subtitle: ws.rootPath,
-          meta: t("echoes.sources.wsMeta", "工作区 · {id}", { id: ws.id }),
+          meta: t("echoes.sources.wsMeta", "工作区会话 · {id}", { id: ws.id }),
           workspaceId: ws.id,
           enabled,
           effectiveEnabled: enabled,
@@ -202,8 +202,8 @@ export const SourcesTab = memo(function SourcesTab({
               : t("echoes.sources.nativeOrphan", "当前无已登记 AI 引擎（仅保留本地缓存索引）"),
           meta:
             target.harnessNames.length > 0
-              ? t("echoes.sources.nativeMetaReg", "原生 CLI · 已登记 AI 引擎")
-              : t("echoes.sources.nativeMetaCache", "原生 CLI · 残留缓存"),
+              ? t("echoes.sources.nativeMetaReg", "原生 CLI 会话 · 已登记 AI 引擎")
+              : t("echoes.sources.nativeMetaCache", "原生 CLI 会话 · 残留缓存"),
           targetId: target.targetId,
           enabled,
           effectiveEnabled,
@@ -310,14 +310,14 @@ export const SourcesTab = memo(function SourcesTab({
     if (!deepEqualSlice(draft.disabledWorkspaces, baseline.disabledWorkspaces)) {
       list.push({
         id: "workspaces",
-        label: t("echoes.sources.sectionWorkspaces", "工作区来源"),
+        label: t("echoes.sources.sectionWorkspaces", "工作区会话来源"),
         onJump: () => gridRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
       });
     }
     if (!deepEqualSlice(draft.disabledTargets, baseline.disabledTargets)) {
       list.push({
         id: "targets",
-        label: t("echoes.sources.sectionTargets", "原生 CLI 来源"),
+        label: t("echoes.sources.sectionTargets", "原生 CLI 会话来源"),
         onJump: () => gridRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
       });
     }
@@ -483,7 +483,7 @@ export const SourcesTab = memo(function SourcesTab({
                     disabled={!loaded || ((syncingScope !== null || manualSyncBusy) && syncingScope !== "all")}
                     onClick={() => void onSyncScope({ scopeKey: "all" })}
                   >
-                    {t("echoes.sources.syncAll", "全量同步索引")}
+                    {t("echoes.sources.syncAll", "同步搜索索引")}
                   </Button>
                   <Button
                     size="small"
@@ -508,9 +508,9 @@ export const SourcesTab = memo(function SourcesTab({
                 items={[
                   { label: t("echoes.sources.totalIndexed", "已索引会话"), value: `${status.index.totalEntries}` },
                   { label: t("echoes.sources.lastIndexed", "最近索引时间"), value: shortTime(status.index.lastIndexedAt) },
-                  { label: t("echoes.sources.enabledWs", "启用工作区"), value: `${enabledWorkspaces} / ${status.workspaces.length}` },
+                  { label: t("echoes.sources.enabledWs", "启用工作区会话"), value: `${enabledWorkspaces} / ${status.workspaces.length}` },
                   {
-                    label: t("echoes.sources.nativeScan", "原生 CLI 扫描"),
+                    label: t("echoes.sources.nativeScan", "原生 CLI 会话采集"),
                     value: sourcesDraft.draft.includeNative
                       ? `${enabledTargets} / ${status.targets.length}`
                       : t("echoes.filter.disabled", "已停用"),
@@ -518,7 +518,7 @@ export const SourcesTab = memo(function SourcesTab({
                 ]}
               />
 
-              <div className="echoes-sources-toggles">
+              <div className="echoes-sources-toggles" data-echoes-source-toggles="">
                 <label className="sp-check">
                   <input
                     type="checkbox"
@@ -529,7 +529,7 @@ export const SourcesTab = memo(function SourcesTab({
                       sourcesDraft.patchDraft({ includeStandalone: e.target.checked });
                     }}
                   />
-                  <span>{t("echoes.sources.includeStandalone", "包含独立会话")}</span>
+                  <span>{t("echoes.sources.includeStandalone", "采集独立会话")}</span>
                 </label>
                 <label className="sp-check">
                   <input
@@ -541,7 +541,7 @@ export const SourcesTab = memo(function SourcesTab({
                       sourcesDraft.patchDraft({ includeNative: e.target.checked });
                     }}
                   />
-                  <span>{t("echoes.sources.includeNative", "扫描原生 CLI 历史")}</span>
+                  <span>{t("echoes.sources.includeNative", "采集原生 CLI 会话")}</span>
                 </label>
               </div>
             </ConfigSectionCard>

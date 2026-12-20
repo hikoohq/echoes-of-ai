@@ -231,7 +231,7 @@ export const SessionsTab = memo(function SessionsTab({
       { id: "sourceKind", label: t("echoes.filter.source", "来源"), quick: true, options: sourceOptions },
     ];
     if (targetOptions.length > 0) {
-      fields.push({ id: "targetId", label: t("echoes.filter.harness", "Harness"), options: targetOptions });
+      fields.push({ id: "targetId", label: t("echoes.filter.harness", "AI 引擎"), options: targetOptions });
     }
     if (workspaceOptions.length > 0) {
       fields.push({ id: "workspaceId", label: t("echoes.filter.workspace", "工作区"), options: workspaceOptions });
@@ -607,7 +607,7 @@ export const SessionsTab = memo(function SessionsTab({
     const metrics: Array<{ label: string; value: string }> = [
       { label: t("echoes.filter.source", "来源"), value: sourceLabel(item.sourceKind) },
       {
-        label: t("echoes.filter.harness", "Harness"),
+        label: t("echoes.filter.harness", "AI 引擎"),
         value: item.targetId
           ? (resolveHarnessDisplayName(catalog, item.targetId, item.harnessId, item.targetId) ?? item.targetId)
           : "—",
@@ -681,7 +681,7 @@ export const SessionsTab = memo(function SessionsTab({
                       id: "refresh-index",
                       label: syncingIndex
                         ? t("echoes.sources.syncing", "同步中…")
-                        : t("echoes.sessions.refreshIndex", "刷新搜索索引"),
+                        : t("echoes.sessions.refreshIndex", "同步搜索索引"),
                       disabled: syncingIndex,
                       onSelect: onSyncIndex,
                     },
@@ -749,7 +749,7 @@ export const SessionsTab = memo(function SessionsTab({
                               disabled={syncingIndex}
                               onClick={onSyncIndex}
                             >
-                              {t("echoes.sessions.refreshIndex", "刷新搜索索引")}
+                              {t("echoes.sessions.refreshIndex", "同步搜索索引")}
                             </Button>
                           )}
                           {filtersActive && (
