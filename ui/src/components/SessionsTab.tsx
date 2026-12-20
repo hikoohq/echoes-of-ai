@@ -91,7 +91,6 @@ export interface SessionsTabProps {
   onClearSelection?: () => void;
   sessionResetSeq?: number;
   onNoteDirtyChange?: (dirty: boolean) => void;
-  onVisibleCountChange?: (count: number) => void;
   onRefreshHistory: (echoKey: string) => void;
   onLoadMoreHistory: (echoKey: string, oldestId: string) => void;
   onSaveMeta: (echoKey: string, patch: { tags?: string[]; note?: string }) => Promise<void>;
@@ -162,7 +161,6 @@ export const SessionsTab = memo(function SessionsTab({
   onClearSelection,
   sessionResetSeq = 0,
   onNoteDirtyChange,
-  onVisibleCountChange,
   onRefreshHistory,
   onLoadMoreHistory,
   onSaveMeta,
@@ -408,10 +406,6 @@ export const SessionsTab = memo(function SessionsTab({
     timeRangeFilter,
     workspaceIdFilter,
   ]);
-
-  useEffect(() => {
-    onVisibleCountChange?.(rows.length);
-  }, [onVisibleCountChange, rows.length]);
 
   const filtersActive = hasActiveFilters(filterState);
 

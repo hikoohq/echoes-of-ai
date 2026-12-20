@@ -564,12 +564,6 @@ body {
   min-height: 110px;
 }
 
-@media (max-width: 960px) {
-  .echoes-status-end {
-    display: none;
-  }
-}
-
 @media (max-width: 760px) {
   .echoes-root {
     padding: var(--sp-space-2) var(--sp-space-2) 0;
