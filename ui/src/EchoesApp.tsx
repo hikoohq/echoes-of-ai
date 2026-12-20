@@ -17,16 +17,15 @@ import {
   PaperTabs,
   ProgressiveGuidePanel,
   StandaloneSettingsPanel,
-  StatusBar,
   useHostSurface,
   usePageDraftState,
   usePaperToast,
+  usePersistedSubView,
   useProgressiveGuideState,
   useUiBridge,
   useUiEvent,
   useUiLocale,
   useUiPreferences,
-  useViewportTier,
   type FilterState,
   type GuideStep,
   type HistorianDistillRunParams,
@@ -103,8 +102,28 @@ const DEFAULT_CATALOG: EchoCatalogResponse = { workspaces: [], harnesses: [], id
 const MAX_DISTILL_SESSIONS = 20;
 const SELF_EVENT_TTL_MS = 1500;
 const REFRESH_COALESCE_MS = 80;
-const STATUS_AUTO_CLEAR_MS = 10_000;
 const RELEVANT_OPENDATA_KINDS = new Set(["workspace", "identity", "harness"]);
+const ECHOES_TABS_ALL: readonly EchoesTabId[] = [
+  "sessions",
+  "sources",
+  "knowledge",
+  "identities",
+  "cli-workbench",
+  "settings",
+];
+const ECHOES_TABS_NO_HISTORIAN: readonly EchoesTabId[] = [
+  "sessions",
+  "sources",
+  "identities",
+  "cli-workbench",
+  "settings",
+];
+const STANDALONE_ONLY_ECHOES_TABS = new Set<EchoesTabId>([
+  "knowledge",
+  "identities",
+  "cli-workbench",
+  "settings",
+]);
 
 type ActiveHandoff = { open: boolean; mode: HandoffModalMode; item: EchoSessionItem } | null;
 
@@ -160,23 +179,27 @@ export function EchoesApp() {
   const historianEnabled = isHistorianFeatureEnabled();
   const bridge = useUiBridge();
   const toast = usePaperToast();
-  const tier = useViewportTier();
   const surface = useHostSurface();
   const locale = useUiLocale();
   const { preferences } = useUiPreferences();
   const surfaceRef = useRef(surface);
   surfaceRef.current = surface;
 
-  const [activeTab, setActiveTab] = useState<EchoesTabId>("sessions");
+  const [activeTab, setActiveTab] = usePersistedSubView<EchoesTabId>(
+    "hikoo.subview.echoes.tab",
+    historianEnabled ? ECHOES_TABS_ALL : ECHOES_TABS_NO_HISTORIAN,
+    "sessions",
+  );
   const [items, setItems] = useState<EchoSessionItem[]>([]);
   const [allTags, setAllTags] = useState<string[]>([]);
   const [warnings, setWarnings] = useState<EchoWarning[]>([]);
   const [sourcesStatus, setSourcesStatus] = useState<EchoSourcesStatusResponse>(DEFAULT_SOURCES_STATUS);
   const [sourcesLoaded, setSourcesLoaded] = useState(false);
-  const [sourcesLoadError, setSourcesLoadError] = useState<string | null>(null);
+  const [sourcesLoadError, setSourcesLoadError] = useState<unknown>(null);
   const [catalog, setCatalog] = useState<EchoCatalogResponse>(DEFAULT_CATALOG);
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [listLoading, setListLoading] = useState(true);
+  const [loadedOnce, setLoadedOnce] = useState(false);
 
   const [filterState, setFilterState] = useState<FilterState>(EMPTY_FILTER_STATE);
   const [searchHits, setSearchHits] = useState<EchoSearchHit[] | null>(null);
@@ -186,7 +209,7 @@ export function EchoesApp() {
   const [history, setHistory] = useState<EchoHistoryResponse | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyError, setHistoryError] = useState<unknown>(null);
 
   const [desktopMode, setDesktopMode] = useState<ListDetailMode>("split");
   const [mobileView, setMobileView] = useState<"list" | "detail">("list");
@@ -216,10 +239,6 @@ export function EchoesApp() {
   const [savingSources, setSavingSources] = useState(false);
   const [indexState, setIndexState] = useState<EchoIndexState | null>(null);
 
-  const [lastSync, setLastSync] = useState<Date | null>(null);
-  const [statusMessage, setStatusMessage] = useState("");
-  const [statusIsError, setStatusIsError] = useState(false);
-
   const historySeqRef = useRef(0);
   const listSeqRef = useRef(0);
   const sourcesSeqRef = useRef(0);
@@ -229,8 +248,6 @@ export function EchoesApp() {
   const pickerSeqRef = useRef(0);
   const indexEventVersionRef = useRef(0);
   const indexMutationRevRef = useRef(0);
-  const statusClearTimerRef = useRef<number | null>(null);
-  const prevLocaleRef = useRef(locale);
   const quietSearchRevRef = useRef(-1);
   const lastSearchDepsKeyRef = useRef("");
   const selectedKeyRef = useRef(selectedKey);
@@ -351,38 +368,11 @@ export function EchoesApp() {
     }
   }, [modalOpen]);
 
-  const setStatus = useCallback((text: string, isError = false) => {
-    if (statusClearTimerRef.current !== null) {
-      window.clearTimeout(statusClearTimerRef.current);
-      statusClearTimerRef.current = null;
-    }
-    setStatusMessage(text);
-    setStatusIsError(isError);
-    if (text) {
-      statusClearTimerRef.current = window.setTimeout(() => {
-        statusClearTimerRef.current = null;
-        setStatusMessage("");
-        setStatusIsError(false);
-      }, STATUS_AUTO_CLEAR_MS);
-    }
-  }, []);
-
   useEffect(() => {
-    if (prevLocaleRef.current !== locale) {
-      prevLocaleRef.current = locale;
-      setStatus("");
+    if (surface === "embedded" && STANDALONE_ONLY_ECHOES_TABS.has(activeTab)) {
+      setActiveTab("sessions");
     }
-  }, [locale, setStatus]);
-
-  useEffect(
-    () => () => {
-      if (statusClearTimerRef.current !== null) {
-        window.clearTimeout(statusClearTimerRef.current);
-        statusClearTimerRef.current = null;
-      }
-    },
-    [],
-  );
+  }, [activeTab, setActiveTab, surface]);
 
   const sourceKindFilter = (filterState.values.sourceKind?.[0] ?? "") as "" | SourceKind;
   const targetIdFilter = filterState.values.targetId?.[0] ?? "";
@@ -407,12 +397,10 @@ export function EchoesApp() {
       }
     } catch (err) {
       if (seq === sourcesSeqRef.current && !options?.quiet) {
-        const msg = errorText(err);
-        setSourcesLoadError(msg);
-        setStatus(msg, true);
+        setSourcesLoadError(err);
       }
     }
-  }, [bridge, setStatus]);
+  }, [bridge]);
 
   const loadCatalog = useCallback(async () => {
     if (!bridge) return;
@@ -420,11 +408,11 @@ export function EchoesApp() {
     try {
       setCatalog(await bridge.invoke<EchoCatalogResponse>("echoes.catalog"));
     } catch (err) {
-      setStatus(errorText(err), true);
+      toast.push({ tone: "error", text: errorText(err) });
     } finally {
       setCatalogLoading(false);
     }
-  }, [bridge, setStatus]);
+  }, [bridge, toast]);
 
   const loadList = useCallback(async (options?: { quiet?: boolean }) => {
     if (!bridge) return;
@@ -442,13 +430,16 @@ export function EchoesApp() {
       if (seenVer === indexEventVersionRef.current && listRes.indexState !== undefined) {
         setIndexState(listRes.indexState);
       }
-      setLastSync(new Date());
+      setLoadedOnce(true);
     } catch (err) {
-      if (seq === listSeqRef.current && !options?.quiet) setStatus(errorText(err), true);
+      if (seq === listSeqRef.current) {
+        setLoadedOnce(true);
+        if (!options?.quiet) toast.push({ tone: "error", text: errorText(err) });
+      }
     } finally {
       if (seq === listSeqRef.current) setListLoading(false);
     }
-  }, [bridge, setStatus]);
+  }, [bridge, toast]);
 
   const loadHistorianConfig = useCallback(
     async (workspaceId?: string) => {
@@ -479,11 +470,11 @@ export function EchoesApp() {
       knowledgeDirtyRef.current = false;
       setKnowledgeEntries(res.entries);
     } catch (err) {
-      if (seq === knowledgeSeqRef.current) setStatus(errorText(err), true);
+      if (seq === knowledgeSeqRef.current) toast.push({ tone: "error", text: errorText(err) });
     } finally {
       if (seq === knowledgeSeqRef.current) setKnowledgeLoading(false);
     }
-  }, [bridge, setStatus]);
+  }, [bridge, toast]);
 
   const sharedDistillWorkspace = useMemo<EchoEnrichedWorkspace | null>(() => {
     const wsIds = [...new Set(distillTargets.map((item) => item.workspaceId).filter((v): v is string => Boolean(v)))];
@@ -504,9 +495,9 @@ export function EchoesApp() {
       if (seq !== distillEntriesSeqRef.current) return;
       setDistillExistingEntries(res.entries);
     } catch (err) {
-      if (seq === distillEntriesSeqRef.current) setStatus(errorText(err), true);
+      if (seq === distillEntriesSeqRef.current) toast.push({ tone: "error", text: errorText(err) });
     }
-  }, [bridge, setStatus]);
+  }, [bridge, toast]);
 
   const hydrateDistillJob = useCallback(
     (snap: HistorianJobSnapshot) => {
@@ -519,7 +510,9 @@ export function EchoesApp() {
             if (activeDistillJobIdRef.current === full.jobId) setActiveDistillJob(full);
           })
           .catch((err) => {
-            if (activeDistillJobIdRef.current === snap.jobId) setStatus(errorText(err), true);
+            if (activeDistillJobIdRef.current === snap.jobId) {
+              toast.push({ tone: "error", text: errorText(err) });
+            }
           });
         return;
       }
@@ -527,7 +520,7 @@ export function EchoesApp() {
         setActiveDistillJob(snap);
       }
     },
-    [bridge, setStatus],
+    [bridge, toast],
   );
 
   useEffect(() => {
@@ -766,11 +759,11 @@ export function EchoesApp() {
         const msg = payload.deliveryUncertain
           ? "这次续接没有收到确认，暂时无法判断是否已送达。请先打开原会话查看，确认没收到再重试。"
           : `后台续接未能完成：${errorText(sendErr)}`;
-        setStatus(msg, true);
+        toast.push({ tone: "error", text: msg });
       } else if (payload.closeWarning) {
-        setStatus(payload.closeWarning);
+        toast.push({ tone: "warn", text: payload.closeWarning });
       } else {
-        setStatus("后台会话回合已完成，已刷新历史记录。");
+        toast.push({ tone: "ok", text: "后台会话回合已完成，已刷新历史记录。" });
       }
       const targetKey = payload.recordId ? `rec:${payload.recordId}` : selectedKeyRef.current;
       if (targetKey && targetKey === selectedKeyRef.current) {
@@ -860,11 +853,11 @@ export function EchoesApp() {
           setWarnings(res.warnings);
         })
         .catch((err) => {
-          if (seq === searchSeqRef.current && !quiet) setStatus(errorText(err), true);
+          if (seq === searchSeqRef.current && !quiet) toast.push({ tone: "error", text: errorText(err) });
         });
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [bridge, filterState.query, sourceKindFilter, workspaceIdFilter, targetIdFilter, tagsKey, searchRev, setStatus]);
+  }, [bridge, filterState.query, sourceKindFilter, workspaceIdFilter, targetIdFilter, tagsKey, searchRev, toast]);
 
   const loadHistory = useCallback(
     async (echoKey: string, beforeId?: string) => {
@@ -888,10 +881,9 @@ export function EchoesApp() {
         const msg = errorText(err);
         const hasLoadedHistory = Boolean(historyRef.current && historyRef.current.echoKey === echoKey);
         if (beforeId || hasLoadedHistory) {
-          setStatus(msg, true);
           toast.push({ tone: "error", text: msg });
         } else {
-          setHistoryError(msg);
+          setHistoryError(err);
         }
       } finally {
         if (seq === historySeqRef.current) {
@@ -900,7 +892,7 @@ export function EchoesApp() {
         }
       }
     },
-    [bridge, setStatus, toast],
+    [bridge, toast],
   );
 
   useUiEvent("throne.reconnected", () => {
@@ -911,7 +903,6 @@ export function EchoesApp() {
   const retainedSelectedRef = useRef<EchoSessionItem | null>(null);
   const retainedSelectedLiveRef = useRef(false);
   const [retainedRev, setRetainedRev] = useState(0);
-  const [visibleGroupCount, setVisibleGroupCount] = useState<number | null>(null);
 
   const clearSelection = useCallback(() => {
     retainedSelectedRef.current = null;
@@ -1016,19 +1007,12 @@ export function EchoesApp() {
               "已更新 {synced} 条会话的搜索索引，另有 {failed} 条会话暂时读不到{sample}，暂无法被搜索到。请确认这些会话在原应用中仍存在且有读取权限后，再点同步。",
               { synced: res.synced, failed: failedCount, sample },
             );
-            const shortMsg = t(
-              "echoes.sync.partialShort",
-              "已更新 {synced} 条，另有 {failed} 条暂读不到正文",
-              { synced: res.synced, failed: failedCount },
-            );
-            setStatus(shortMsg, true);
             toast.push({ tone: "error", text: msg, durationMs: 8000 });
           } else if (otherWarnings.length > 0) {
             const msg = t("echoes.sync.warning", "已更新 {synced} 条会话的搜索索引（{message}）。", {
               synced: res.synced,
               message: otherWarnings[0].message,
             });
-            setStatus(msg, true);
             toast.push({ tone: "warn", text: msg });
           } else {
             const msg = res.skipped
@@ -1037,7 +1021,6 @@ export function EchoesApp() {
                   skipped: res.skipped,
                 })
               : t("echoes.sync.done", "已更新 {synced} 条会话的搜索索引。", { synced: res.synced });
-            setStatus(msg);
             toast.push({ tone: "ok", text: msg, sound: "knock" });
           }
         }
@@ -1047,14 +1030,13 @@ export function EchoesApp() {
       } catch (err) {
         if (startMutationRev === indexMutationRevRef.current) {
           const msg = errorText(err);
-          setStatus(msg, true);
           toast.push({ tone: "error", text: msg });
         }
       } finally {
         setSyncingScope(null);
       }
     },
-    [bridge, loadList, loadSourcesStatus, locale, manualSyncBusy, setStatus, toast],
+    [bridge, loadList, loadSourcesStatus, locale, manualSyncBusy, toast],
   );
 
   const handleSaveSources = useCallback(
@@ -1065,21 +1047,19 @@ export function EchoesApp() {
         await bridge.invoke<EchoSourcesConfig>("echoes.sources.set", next);
         indexMutationRevRef.current += 1;
         const msg = t("echoes.sources.saved", "来源配置已保存。");
-        setStatus(msg);
         toast.push({ tone: "ok", text: msg, sound: "knock" });
         await loadSourcesStatus();
         void loadList();
         if (filterQueryRef.current.trim()) setSearchRev((r) => r + 1);
       } catch (err) {
         const msg = errorText(err);
-        setStatus(msg, true);
         toast.push({ tone: "error", text: msg });
         throw err;
       } finally {
         setSavingSources(false);
       }
     },
-    [bridge, loadList, loadSourcesStatus, setStatus, toast],
+    [bridge, loadList, loadSourcesStatus, toast],
   );
 
   const handleClearIndex = useCallback(
@@ -1092,18 +1072,16 @@ export function EchoesApp() {
           cleared: res.cleared,
           remaining: res.remaining,
         });
-        setStatus(msg);
         toast.push({ tone: "ok", text: msg, sound: "knock" });
         await loadSourcesStatus();
         void loadList();
         setSearchRev((r) => r + 1);
       } catch (err) {
         const msg = errorText(err);
-        setStatus(msg, true);
         toast.push({ tone: "error", text: msg });
       }
     },
-    [bridge, loadList, loadSourcesStatus, setStatus, toast],
+    [bridge, loadList, loadSourcesStatus, toast],
   );
 
   const handleContinueItem = useCallback(
@@ -1189,10 +1167,9 @@ export function EchoesApp() {
         setAllTags([...new Set(nextItems.flatMap((item) => item.tags))].sort());
       }
       if (filterQueryRef.current.trim()) setSearchRev((r) => r + 1);
-      setStatus(statusText);
       toast.push({ tone: "ok", text: statusText, sound: "knock" });
     },
-    [bridge, setStatus, toast],
+    [bridge, toast],
   );
 
   const handleViewSourceSessions = useCallback(
@@ -1406,7 +1383,6 @@ export function EchoesApp() {
       );
       setHistorianConfig(next);
       defaultIdentityDraft.commit(submittedKey, "echoes-standalone-default-identity");
-      setStatus(t("echoes.historian.standaloneIdSaved", "已更新全局默认忆庭身份。"));
       toast.push({
         tone: "ok",
         text: t("echoes.historian.standaloneIdSaved", "已更新全局默认忆庭身份。"),
@@ -1415,12 +1391,11 @@ export function EchoesApp() {
     } catch (err) {
       const msg = errorText(err);
       setDefaultIdentitySaveError(msg);
-      setStatus(msg, true);
       toast.push({ tone: "error", text: msg });
     } finally {
       setSavingDefaultIdentity(false);
     }
-  }, [bridge, defaultIdentityDraft, savingDefaultIdentity, setStatus, toast]);
+  }, [bridge, defaultIdentityDraft, savingDefaultIdentity, toast]);
 
   const handleOpenPolicyConfig = useCallback(
     (workspaceId?: string) => {
@@ -1473,7 +1448,6 @@ export function EchoesApp() {
         ...(params.instruction ? { instruction: params.instruction } : {}),
       });
       setDistillOpen(false);
-      setStatus(t("echoes.enqueue.statusQueued", "已入队忆庭提炼任务，可前往「知识库 → 提炼任务」查看进度与审阅草稿。"));
       toast.push({
         tone: "ok",
         title: t("echoes.enqueue.toastTitle", "已加入忆庭提炼队列"),
@@ -1495,7 +1469,7 @@ export function EchoesApp() {
         },
       });
     },
-    [bridge, distillTargets, setStatus, toast],
+    [bridge, distillTargets, toast],
   );
 
   const distillSources = useMemo<HistorianSourceItem[]>(
@@ -1516,7 +1490,10 @@ export function EchoesApp() {
       if (!historianEnabled || targets.length === 0) return;
       const limited = targets.slice(0, MAX_DISTILL_SESSIONS);
       if (targets.length > MAX_DISTILL_SESSIONS) {
-        setStatus(`单次忆庭提炼最多勾选 ${MAX_DISTILL_SESSIONS} 条会话，已按上限截取。`, true);
+        toast.push({
+          tone: "warn",
+          text: `单次忆庭提炼最多勾选 ${MAX_DISTILL_SESSIONS} 条会话，已按上限截取。`,
+        });
       }
       const nextScope = sessionScopeKey(limited);
       setDistillTargets(limited);
@@ -1540,7 +1517,7 @@ export function EchoesApp() {
       }
       setDistillOpen(true);
     },
-    [bridge, historianEnabled, setStatus],
+    [bridge, historianEnabled, toast],
   );
 
   const handleStartDistill = useCallback(
@@ -1589,10 +1566,10 @@ export function EchoesApp() {
           })
           .catch(() => {});
       }
-      setStatus("已派发忆庭提炼任务（后台生成草稿中）…");
+      toast.push({ tone: "info", text: "已派发忆庭提炼任务（后台生成草稿中）…" });
       return started;
     },
-    [bridge, distillTargets, setStatus, sharedDistillWorkspace?.id],
+    [bridge, distillTargets, sharedDistillWorkspace?.id, toast],
   );
 
   const handleCancelDistill = useCallback(
@@ -1602,14 +1579,13 @@ export function EchoesApp() {
         const snap = await bridge.invoke<HistorianJobSnapshot>("echoes.historian.jobCancel", { jobId });
         distillJobsCacheRef.current.set(snap.jobId, snap);
         setActiveDistillJob(snap);
-        setStatus("已取消本次忆庭提炼。");
+        toast.push({ tone: "info", text: "已取消本次忆庭提炼。" });
       } catch (err) {
         const msg = errorText(err);
-        setStatus(msg, true);
         toast.push({ tone: "error", text: msg });
       }
     },
-    [bridge, setStatus, toast],
+    [bridge, toast],
   );
 
   const handleReadKnowledge = useCallback(
@@ -1632,12 +1608,11 @@ export function EchoesApp() {
         mode: params.mode,
         content: params.content,
       });
-      setStatus(`已保存开放知识文档「${saved.relativePath}」。`);
       toast.push({ tone: "ok", title: "已沉淀开放知识", text: saved.relativePath, sound: "stamp" });
       await loadKnowledge();
       return saved;
     },
-    [bridge, loadKnowledge, setStatus, toast],
+    [bridge, loadKnowledge, toast],
   );
 
   const handleTriggerDistillFromKnowledge = useCallback(() => {
@@ -1690,11 +1665,13 @@ export function EchoesApp() {
     (result: IdentityQuickLaunchResult) => {
       if (result.mode === "desktop") {
         const name = result.identityName || result.identityRef.identity || result.identityRef.harness || "Desktop";
-        setStatus(
-          result.directoryApplied === false
-            ? t("echoes.launch.desktopMainDone", "已打开「{name}」原生桌面端主窗口（该桌面端暂不支持直接定位目录）。", { name })
-            : t("echoes.launch.desktopDone", "已在原生桌面端打开「{name}」。", { name }),
-        );
+        toast.push({
+          tone: "ok",
+          text:
+            result.directoryApplied === false
+              ? t("echoes.launch.desktopMainDone", "已打开「{name}」原生桌面端主窗口（该桌面端暂不支持直接定位目录）。", { name })
+              : t("echoes.launch.desktopDone", "已在原生桌面端打开「{name}」。", { name }),
+        });
         return;
       }
       if (result.mode !== "embedded") return;
@@ -1710,7 +1687,7 @@ export function EchoesApp() {
           .catch(() => undefined);
       }
     },
-    [bridge, setStatus, surface],
+    [bridge, setActiveTab, surface, toast],
   );
 
   const handleResumeCliItem = useCallback((item: EchoSessionItem) => {
@@ -1749,7 +1726,6 @@ export function EchoesApp() {
         onClearSelection={clearSelection}
         sessionResetSeq={sessionResetSeq}
         onNoteDirtyChange={handleSessionNoteDirtyChange}
-        onVisibleCountChange={setVisibleGroupCount}
         onRefreshHistory={handleRefreshHistory}
         onLoadMoreHistory={handleLoadMoreHistory}
         onSaveMeta={handleSaveMeta}
@@ -1972,7 +1948,6 @@ export function EchoesApp() {
   );
   const settingsContent = useMemo(() => <StandaloneSettingsPanel />, []);
 
-  const visibleCount = visibleGroupCount ?? (searchHits ?? items).length;
   const indexedCount = useMemo(
     () => (sourcesLoaded ? sourcesStatus.index.totalEntries : items.filter((item) => item.indexed).length),
     [items, sourcesLoaded, sourcesStatus.index.totalEntries],
@@ -1981,7 +1956,7 @@ export function EchoesApp() {
     sourceKindFilter || workspaceIdFilter || targetIdFilter || tagsKey || filterState.query.trim(),
   );
   const echoesEmpty =
-    lastSync !== null &&
+    loadedOnce &&
     !hasActiveSessionFilter &&
     items.length === 0 &&
     (!sourcesLoaded || sourcesStatus.index.totalEntries === 0);
@@ -2125,42 +2100,24 @@ export function EchoesApp() {
           activeId={activeTab}
           onChange={(id) => handleTabChange(id as EchoesTabId)}
           ariaLabel={t("echoes.tabs.aria", "AI 的回响分区")}
-          trailing={<GuideTriggerButton open={guide.open} onToggle={guide.toggle} attention={echoesEmpty} />}
-        />
-        <div className="echoes-statusbar-wrap">
-          <StatusBar
-            start={
-              <>
-                <span className="echoes-status-count">
-                  {t("echoes.status.count", "{count} 条会话", { count: visibleCount })}
+          trailing={
+            <div className="echoes-tabs-trailing">
+              {indexingLabel && (
+                <span
+                  className="echoes-status-indexing"
+                  role="status"
+                  aria-live="polite"
+                  data-echoes-indexing="true"
+                  title={indexingLabel}
+                >
+                  <span className="echoes-status-indexing-dot" aria-hidden="true" />
+                  <span className="echoes-status-indexing-text">{indexingLabel}</span>
                 </span>
-                {indexingLabel && (
-                  <span
-                    className="echoes-status-indexing"
-                    role="status"
-                    aria-live="polite"
-                    data-echoes-indexing="true"
-                    title={indexingLabel}
-                  >
-                    <span className="echoes-status-indexing-dot" aria-hidden="true" />
-                    <span className="echoes-status-indexing-text">{indexingLabel}</span>
-                  </span>
-                )}
-                {statusMessage && (
-                  <span
-                    className={statusIsError ? "echoes-status-msg sp-statusbar-warn" : "echoes-status-msg"}
-                    title={statusMessage}
-                  >
-                    {statusMessage}
-                  </span>
-                )}
-              </>
-            }
-            end={tier === "mobile" ? undefined : <span className="echoes-status-end">{t("echoes.status.readonly", "只读历史存档 · 不改动原始记录")}</span>}
-            clock={tier === "mobile" ? null : lastSync}
-            clockLabel={t("echoes.status.syncTime", "同步时间")}
-          />
-        </div>
+              )}
+              <GuideTriggerButton open={guide.open} onToggle={guide.toggle} attention={echoesEmpty} />
+            </div>
+          }
+        />
       </section>
 
       <HandoffDrawer
@@ -2183,7 +2140,6 @@ export function EchoesApp() {
           const res = await bridge!.invoke<EchoTurnOutcome>("echoes.handoff.execute", params);
           if (res.complete || res.started) {
             const notice = buildOutcomeNotice("交接会话", res);
-            setStatus(notice.title ?? notice.text);
             toast.push({
               tone: notice.tone,
               title: notice.title ?? "跨身份交接已发起",
@@ -2198,7 +2154,6 @@ export function EchoesApp() {
           if (res.complete || res.started) {
             const label = res.mode === "attached" ? "接管外部原生会话" : "续接独立会话";
             const notice = buildOutcomeNotice(label, res);
-            setStatus(notice.title ?? notice.text);
             toast.push({
               tone: notice.tone,
               title: notice.title ?? label,
@@ -2243,11 +2198,9 @@ export function EchoesApp() {
               itemId: res.threadId,
             });
             const summary = `${base}，正在跳转多身份工作台。`;
-            setStatus(summary);
             toast.push({ tone: "ok", title: "已转入多身份工作台续聊", text: summary, sound: "stamp" });
           } catch {
             const guidance = `${base}。当前为独立窗口，请切回主窗「如AI所书 → 多身份工作台」打开继续对话。`;
-            setStatus(guidance);
             toast.push({ tone: "ok", title: "接力线程已创建，请在主窗打开", text: guidance, sound: "stamp" });
           }
           return res;

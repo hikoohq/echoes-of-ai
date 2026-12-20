@@ -358,22 +358,11 @@ body {
   min-height: 0;
 }
 
-.echoes-statusbar-wrap {
-  flex: none;
-  margin-inline: 2px;
-}
-
-.echoes-statusbar-wrap .sp-statusbar-group:first-child {
-  flex: 1 1 0;
+.echoes-tabs-trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-space-2);
   min-width: 0;
-}
-
-.echoes-statusbar-wrap .sp-statusbar-group:last-child {
-  flex: none;
-}
-
-.echoes-status-count {
-  flex: none;
 }
 
 .echoes-status-indexing {
@@ -382,8 +371,13 @@ body {
   gap: 6px;
   flex: 0 1 auto;
   min-width: 0;
-  max-width: 100%;
+  max-width: 240px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--sp-line);
+  background: var(--sp-pane-tint);
   color: var(--sp-ink-2);
+  font-size: var(--sp-text-data-tiny);
   font-variant-numeric: tabular-nums;
 }
 
@@ -411,14 +405,6 @@ body {
   50% {
     opacity: 0.3;
   }
-}
-
-.echoes-status-msg {
-  flex: 1 1 0;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .echoes-empty-center {
@@ -692,12 +678,6 @@ body {
 @media (max-width: 720px) {
   .echoes-detail-cards {
     padding: var(--sp-space-3) var(--sp-space-3) var(--sp-space-5);
-  }
-}
-
-@media (max-width: 520px) {
-  .echoes-statusbar-wrap .sp-statusbar-group {
-    gap: 10px;
   }
 }
 

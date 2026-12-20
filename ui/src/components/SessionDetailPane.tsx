@@ -1,6 +1,7 @@
 import { memo, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { tr } from "@hikoo-core/ai-weaver-ui";
 import {
+  ActionableErrorNotice,
   ActionMenu,
   Button,
   ConfigSectionCard,
@@ -23,6 +24,7 @@ import {
 } from "@hikoo-core/ai-weaver-ui/react";
 import { resolveAssistantRoleLabel } from "../../../src/session-display.js";
 import {
+  echoesErrorOverrides,
   errorText,
   resolveEchoTuiResumeState,
   resolveHarnessDisplayName,
@@ -46,7 +48,7 @@ export interface SessionDetailPaneProps {
   history: EchoHistoryResponse | null;
   historyLoading: boolean;
   loadingMore: boolean;
-  historyError: string | null;
+  historyError: unknown;
   fullWidth?: boolean;
   onToggleFullWidth?: () => void;
   generationBar?: ReactNode;
@@ -397,20 +399,16 @@ export const SessionDetailPane = memo(function SessionDetailPane({
           className="echoes-transcript-panel"
         >
           <div className="echoes-transcript-stage" data-echoes-transcript-stage="">
-            {historyError && !activeHistory ? (
-              <Notice
-                tone="warn"
+            {Boolean(historyError) && !activeHistory ? (
+              <ActionableErrorNotice
+                error={historyError}
                 title={t("echoes.detail.historyErrTitle", "暂时无法读取会话正文")}
-                text={historyError}
-                actions={
-                  <Button size="small" variant="quiet" onClick={onRefresh}>
-                    {t("echoes.detail.retry", "重试")}
-                  </Button>
-                }
+                overrides={echoesErrorOverrides()}
+                onRetry={onRefresh}
               />
             ) : historyLoading && !activeHistory ? (
               <div className="echoes-transcript-empty">
-                <EmptyState center text={t("echoes.detail.historyLoading", "正在读取会话历史…")} />
+                <EmptyState center loading loadingText={t("echoes.detail.historyLoading", "正在读取会话历史…")} />
               </div>
             ) : !activeHistory ? (
               <div className="echoes-transcript-empty">

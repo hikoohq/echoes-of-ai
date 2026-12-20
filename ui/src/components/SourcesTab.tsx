@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ActionableErrorNotice,
   ActionMenu,
   Button,
   ConfigSectionCard,
@@ -23,6 +24,7 @@ import {
   type WorkbenchCardProps,
 } from "@hikoo-core/ai-weaver-ui/react";
 import {
+  echoesErrorOverrides,
   errorText,
   shortTime,
   sourceLabel,
@@ -54,7 +56,7 @@ export type SourcesDraft = Omit<EchoSourcesConfig, "specVersion">;
 export interface SourcesTabProps {
   status: EchoSourcesStatusResponse;
   loaded?: boolean;
-  loadError?: string | null;
+  loadError?: unknown;
   onRetryLoad?: () => void;
   syncingScope: string | null;
   manualSyncBusy?: boolean;
@@ -440,19 +442,13 @@ export const SourcesTab = memo(function SourcesTab({
     <div className="echoes-tab-body">
       <div className="echoes-sources-scroll">
         <div className="echoes-sources-surface">
-          {!loaded && loadError && (
+          {!loaded && Boolean(loadError) && (
             <div className="echoes-sources-notice">
-              <Notice
-                tone="error"
+              <ActionableErrorNotice
+                error={loadError}
                 title={t("echoes.sources.loadErrTitle", "读取来源配置失败")}
-                text={loadError}
-                actions={
-                  onRetryLoad ? (
-                    <Button size="small" onClick={onRetryLoad}>
-                      {t("echoes.detail.retry", "重试")}
-                    </Button>
-                  ) : undefined
-                }
+                overrides={echoesErrorOverrides()}
+                onRetry={onRetryLoad}
               />
             </div>
           )}

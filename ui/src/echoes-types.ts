@@ -19,7 +19,14 @@ export type {
   HandoffPreviewResponse,
   SourceKind,
 } from "../../src/types.js";
-import { formatTargetDisplayLabel, formatVortexError, supportsTuiLaunch, supportsTuiResume, tuiLaunchUnsupportedHint } from "@hikoo-core/ai-weaver-ui/react";
+import {
+  formatTargetDisplayLabel,
+  formatVortexError,
+  supportsTuiLaunch,
+  supportsTuiResume,
+  tuiLaunchUnsupportedHint,
+  type VortexErrorOverrides,
+} from "@hikoo-core/ai-weaver-ui/react";
 import { t } from "./i18n.js";
 import type {
   EchoAdapterCapabilities,
@@ -188,6 +195,19 @@ export function matchFieldLabel(field: EchoSearchHit["matchField"]): string {
   if (field === "tag") return t("echoes.match.tag", "标签");
   if (field === "note") return t("echoes.match.note", "备注");
   return t("echoes.match.content", "正文");
+}
+
+export function echoesErrorOverrides(): VortexErrorOverrides {
+  const notFound =
+    "这条会话的原始记录已经找不到了（可能已被移动或清理）。请先刷新「AI的回响」列表，或到原 AI 应用里确认。";
+  const permDenied =
+    "暂时读不到这条会话的正文，Hikoo 没有权限访问该引擎的历史记录目录。请检查目录权限后重试。";
+  return {
+    RECORD_NOT_FOUND: notFound,
+    PERMISSION_DENIED: permDenied,
+    EACCES: permDenied,
+    EPERM: permDenied,
+  };
 }
 
 export function errorText(err: unknown): string {

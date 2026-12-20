@@ -77,7 +77,7 @@ export interface SessionsTabProps {
   listLoading?: boolean;
   historyLoading: boolean;
   loadingMore: boolean;
-  historyError: string | null;
+  historyError: unknown;
   desktopMode: ListDetailMode;
   onDesktopModeChange: (mode: ListDetailMode) => void;
   mobileView: "list" | "detail";
@@ -807,18 +807,26 @@ export const SessionsTab = memo(function SessionsTab({
                 />
               ) : (
                 <div className="echoes-empty-center">
-                  <EmptyState
-                    center
-                    title={t("echoes.sessions.selectTitle", "选择一条会话回看")}
-                    text={t("echoes.sessions.selectText", "可按来源、AI 引擎、工作区与标签筛选历史对话，支持全文检索、延续会话与跨身份预览交接。")}
-                    actions={
-                      tier === "mobile" ? (
-                        <Button size="small" onClick={handleDetailBack}>
-                          {t("echoes.sessions.backList", "返回列表")}
-                        </Button>
-                      ) : undefined
-                    }
-                  />
+                  {listLoading && rows.length === 0 ? (
+                    <EmptyState
+                      center
+                      loading
+                      loadingText={t("echoes.sessions.listLoading", "正在读取会话记录…")}
+                    />
+                  ) : (
+                    <EmptyState
+                      center
+                      title={t("echoes.sessions.selectTitle", "选择一条会话回看")}
+                      text={t("echoes.sessions.selectText", "可按来源、AI 引擎、工作区与标签筛选历史对话，支持全文检索、延续会话与跨身份预览交接。")}
+                      actions={
+                        tier === "mobile" ? (
+                          <Button size="small" onClick={handleDetailBack}>
+                            {t("echoes.sessions.backList", "返回列表")}
+                          </Button>
+                        ) : undefined
+                      }
+                    />
+                  )}
                 </div>
               )
             }
