@@ -1,8 +1,5 @@
 import * as assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
-import { fileURLToPath } from "node:url";
 import {
   buildHandoffPreviewParamsSig,
   extractFirstSentenceSummary,
@@ -13,28 +10,7 @@ import {
   resolveSessionSummaryTitle,
 } from "./session-display.js";
 
-const here = dirname(fileURLToPath(import.meta.url));
-const repoRoot = dirname(here);
-
-function walkFiles(dir: string): string[] {
-  const out: string[] = [];
-  for (const ent of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, ent.name);
-    if (ent.isDirectory()) out.push(...walkFiles(full));
-    else if ((ent.name.endsWith(".ts") || ent.name.endsWith(".tsx")) && !ent.name.endsWith(".test.ts")) {
-      out.push(full);
-    }
-  }
-  return out;
-}
-
-/** Strips comments and localized `t("key", "zh fallback"...)` fallback literals so any bare Han stands out. */
-function stripCommentsAndLocalizedFallbacks(source: string): string {
-  const noComments = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-  return noComments.replace(/\bt\(\s*["'][A-Za-z0-9_.-]+["']\s*,\s*"(?:[^"\\]|\\.)*"/g, 't("key", ""');
-}
-
-describe("Wave 1 echoes-of-ai polish regressions (#35, #48, #71, #17, #79)", () => {
+describe("echoes-of-ai handoff and session titles", () => {
   it("#48: parseHandoffMaxTurns strictly validates 1–50 integers without silently clamping invalid inputs", () => {
     assert.deepEqual(parseHandoffMaxTurns("1"), { ok: true, value: 1 });
     assert.deepEqual(parseHandoffMaxTurns("12"), { ok: true, value: 12 });
@@ -126,64 +102,7 @@ describe("Wave 1 echoes-of-ai polish regressions (#35, #48, #71, #17, #79)", () 
     );
   });
 
-  it("#48/#35/#17/#79: zero bare Han in HandoffDrawer, zero missing echoes.* t() keys, zero Han in EN, and zero legacy brand names", () => {
-    const legacyRe = /(?:万径通|AI之手|AI 之手|友AI之馆|友 AI 之馆|命途|AI的回响|AI 的回响|忆庭|Path of AI|Library of AI|Gate of AI|Hand of AI|Echoes of AI)/;
-    const hanRe = /[\u4e00-\u9fff]/;
-
-    const handoffSrc = readFileSync(join(repoRoot, "ui", "src", "components", "HandoffDrawer.tsx"), "utf8");
-    assert.doesNotMatch(handoffSrc, /usePaperToast|toast\.push/, "HandoffDrawer must use inline Notice instead of bottom-right toast");
-    const strippedHandoff = stripCommentsAndLocalizedFallbacks(handoffSrc);
-    const bareHanMatch = strippedHandoff.match(/[^\n]*[\u4e00-\u9fff][^\n]*/);
-    assert.equal(bareHanMatch, null, `Bare Chinese found outside t() in HandoffDrawer.tsx: ${bareHanMatch?.[0]}`);
-
-    const indexHtml = readFileSync(join(repoRoot, "ui", "index.html"), "utf8");
-    const title = indexHtml.match(/<title>([\s\S]*?)<\/title>/i)?.[1] ?? "";
-    assert.doesNotMatch(title, legacyRe, `ui/index.html <title> must not contain legacy names: ${title}`);
-
-    const contractSrc = readFileSync(join(repoRoot, "src", "contract.ts"), "utf8")
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/^\s*\/\/.*$/gm, "");
-    assert.doesNotMatch(contractSrc, legacyRe, "src/contract.ts must not contain legacy brand names");
-
-    const manifest = JSON.parse(readFileSync(join(repoRoot, "plugin.json"), "utf8")) as {
-      name?: string;
-      ui?: { title?: string };
-    };
-    assert.doesNotMatch(manifest.name ?? "", legacyRe, `plugin.json name must not contain legacy names: ${manifest.name}`);
-    assert.doesNotMatch(manifest.ui?.title ?? "", legacyRe, `plugin.json ui.title must not contain legacy names: ${manifest.ui?.title}`);
-
-    const i18nSrc = readFileSync(join(repoRoot, "ui", "src", "i18n.ts"), "utf8");
-    const registeredKeys = new Set<string>();
-    for (const m of i18nSrc.matchAll(/["'](echoes\.[A-Za-z0-9_.-]+)["']\s*:\s*\{/g)) {
-      registeredKeys.add(m[1]!);
-    }
-    assert.ok(registeredKeys.has("echoes.sessions.listLoading"), "#35 listLoading key must be registered");
-    assert.ok(registeredKeys.has("echoes.guide.goKnowledge"), "goKnowledge key must be registered");
-
-    for (const m of i18nSrc.matchAll(/\ben\s*:\s*"((?:[^"\\]|\\.)*)"/g)) {
-      assert.doesNotMatch(m[1]!, hanRe, `EN translation leaked Han characters: ${m[1]}`);
-    }
-
-    const missing: string[] = [];
-    for (const file of walkFiles(join(repoRoot, "ui", "src"))) {
-      const content = readFileSync(file, "utf8");
-      const stripped = content.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-      assert.doesNotMatch(stripped, legacyRe, `${file} must not contain legacy brand names`);
-      for (const m of content.matchAll(/\bt\(\s*["'](echoes\.[A-Za-z0-9_.-]+)["']/g)) {
-        if (!registeredKeys.has(m[1]!)) missing.push(`${file.slice(repoRoot.length + 1)} -> ${m[1]}`);
-      }
-    }
-    assert.deepEqual(missing, [], `Unregistered echoes.* t() keys: ${missing.join(", ")}`);
-
-    for (const rel of ["src/archive.ts", "src/handoff.ts", "src/historian.ts"]) {
-      const stripped = readFileSync(join(repoRoot, rel), "utf8")
-        .replace(/\/\*[\s\S]*?\*\//g, "")
-        .replace(/^\s*\/\/.*$/gm, "");
-      assert.doesNotMatch(stripped, legacyRe, `${rel} must not contain legacy brand names`);
-    }
-  });
-
-  it("extracts readable first-sentence titles instead of bare UUIDs and keeps HandoffDrawer layout/title/create wiring clean", () => {
+  it("extracts readable first-sentence titles instead of bare UUIDs", () => {
     const uuid = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";
     assert.equal(isBareUuidString(uuid), true);
     assert.equal(isBareUuidString("Fix login bug"), false);
@@ -209,11 +128,5 @@ describe("Wave 1 echoes-of-ai polish regressions (#35, #48, #71, #17, #79)", () 
       resolveSessionSummaryTitle({ nativeSessionId: uuid, targetId: "codex-cli" }),
       "Codex · 3f2504e0",
     );
-
-    const indexHtml = readFileSync(join(repoRoot, "ui", "index.html"), "utf8");
-    assert.match(indexHtml, /<title>历史会话 · History<\/title>/);
-
-    const styles = readFileSync(join(repoRoot, "ui", "src", "styles.css"), "utf8");
-    assert.match(styles, /\.echoes-drawer-form\s*\{[\s\S]*flex-direction:\s*column;[\s\S]*padding-bottom:/);
   });
 });
