@@ -1866,23 +1866,23 @@ export function EchoesApp() {
           else go();
         },
       },
-      {
-        id: "handoff",
-        title: t("echoes.guide.s.handoffTitle", "接着聊，或交给另一个 AI"),
-        detail: t(
-          "echoes.guide.s.handoffDetail",
-          "打开任意一条记录就能接着聊；也可以生成一份交接说明，让另一个 AI 工具接手。",
-        ),
-        status: items.length > 0 ? "ready" : "pending",
-        actionLabel:
-          items.length > 0
-            ? t("echoes.guide.s.handoffActionSessions", "查看会话记录")
-            : t("echoes.guide.s.handoffActionSources", "设置收集范围"),
-        onAction: () => {
-          const targetTab: EchoesTabId = items.length > 0 ? "sessions" : "sources";
-          if (activeTabRef.current !== targetTab) guardCurrentTabLeave(() => setActiveTab(targetTab));
-        },
-      },
+      ...(items.length > 0
+        ? [
+            {
+              id: "handoff",
+              title: t("echoes.guide.s.handoffTitle", "接着聊，或交给另一个 AI"),
+              detail: t(
+                "echoes.guide.s.handoffDetail",
+                "打开任意一条记录就能接着聊；也可以生成一份交接说明，让另一个 AI 工具接手。",
+              ),
+              status: "ready" as const,
+              actionLabel: t("echoes.guide.s.handoffActionSessions", "查看会话记录"),
+              onAction: () => {
+                if (activeTabRef.current !== "sessions") guardCurrentTabLeave(() => setActiveTab("sessions"));
+              },
+            },
+          ]
+        : []),
     ],
     [guardCurrentTabLeave, handleSyncScope, indexedCount, items.length, locale, manualSyncBusy],
   );
