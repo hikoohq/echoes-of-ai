@@ -69,7 +69,7 @@ export function formatEchoWarningMessage(
   const targetId = warning.targetId?.trim() || legacyMatch?.[1]?.trim();
   if (warning.code === "NATIVE_SESSIONS_LIST_FAILED" || legacyMatch) {
     const engine = targetId
-      ? (resolveHarnessDisplayName(catalog, targetId, undefined, targetId) ?? targetId)
+      ? (resolveHarnessDisplayName(catalog, targetId, targetId, targetId) ?? targetId)
       : "";
     return engine
       ? t("echoes.warnings.nativeListFailed", "无法读取 {engine} 的原生会话。", { engine })
