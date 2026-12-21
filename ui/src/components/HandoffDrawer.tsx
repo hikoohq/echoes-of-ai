@@ -535,7 +535,6 @@ export function HandoffDrawer({
 
   const { title: drawerTitle, eyebrow: drawerEyebrow, submitLabel } = getHandoffDrawerCopy(mode, engineLabel);
   const defaultTitle = deriveHandoffDefaultTitle(item, mode, catalog);
-  const relaySubmitDisabled = mode === "relay" && !workspaceId;
   const hasDraft = Boolean(
     note.trim() ||
       prompt.trim() ||
@@ -562,12 +561,6 @@ export function HandoffDrawer({
             size="small"
             variant="primary"
             busy={submitBusy}
-            disabled={relaySubmitDisabled}
-            title={
-              relaySubmitDisabled
-                ? t("echoes.handoff.workspaceRequiredShort", "请先选择一个已登记的工作区。")
-                : undefined
-            }
             onClick={() => void handleSubmit()}
           >
             {submitLabel}
@@ -619,7 +612,7 @@ export function HandoffDrawer({
               reserveMessageSlot
               hint={t("echoes.handoff.workspaceHint", "多身份接力线程及其账本将归属此工作区目录")}
               error={
-                submitAttempted && !workspaceId
+                submitAttempted && !workspaceId && !workspaceSelectRef.current?.isCreateOpen()
                   ? t("echoes.handoff.workspaceRequiredShort", "请先选择一个已登记的工作区。")
                   : undefined
               }

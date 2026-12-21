@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { registerErrorRefs, type HistorianFeatureMode, type PluginModule } from "@hikoo-core/ai-law-contracts";
+import { MAX_WORKSPACE_CLONED_PATHS, registerErrorRefs, type HistorianFeatureMode, type PluginModule } from "@hikoo-core/ai-law-contracts";
 import { resolveHikooHome } from "@hikoo-core/ai-scroll-spec";
 import { nonEmptyStringSchema, hikooIdSchema, z } from "@hikoo-core/ai-tide-core";
 import { definePlugin, rpcMethod } from "@hikoo-core/ai-tide-core/plugin";
@@ -207,7 +207,7 @@ export const createEchoesOfAiPlugin = (
           rootPath: z.string().optional(),
           id: hikooIdSchema.optional(),
           tags: z.array(z.string()).max(32).optional(),
-          targets: z.array(z.strictObject({ sourcePath: nonEmptyStringSchema, targetName: hikooIdSchema.optional() })).max(32).optional(),
+          targets: z.array(z.strictObject({ sourcePath: nonEmptyStringSchema, targetName: hikooIdSchema.optional() })).max(MAX_WORKSPACE_CLONED_PATHS).optional(),
           targetMode: z.enum(["isolated-copy", "in-place"]).optional(),
           storageParentDir: nonEmptyStringSchema.optional(),
         }),
@@ -217,7 +217,7 @@ export const createEchoesOfAiPlugin = (
         access: "ownUi",
         forbiddenMessage: OWN_UI_FORBIDDEN,
         input: z.strictObject({
-          paths: z.array(z.string()).max(32),
+          paths: z.array(z.string()).max(MAX_WORKSPACE_CLONED_PATHS),
           mode: z.enum(["isolated-copy", "in-place"]).optional(),
           storageParentDir: z.string().optional(),
         }),

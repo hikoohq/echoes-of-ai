@@ -286,7 +286,7 @@ export function extractFirstSentenceSummary(raw?: string | null, maxChars = SESS
     .find((line) => line.length > 0 && !isBareUuidString(line));
   if (!firstNonEmptyLine) return "";
   const compact = firstNonEmptyLine.replace(/\s+/g, " ").trim();
-  const sentenceEnd = compact.search(/[。！？!?](?:\s|$)/);
+  const sentenceEnd = compact.search(/[。！？]|[!?.](?:\s|$)/);
   const candidate =
     sentenceEnd >= 4 && sentenceEnd < maxChars
       ? compact.slice(0, sentenceEnd + 1)

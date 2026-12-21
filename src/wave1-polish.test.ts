@@ -192,6 +192,14 @@ describe("Wave 1 echoes-of-ai polish regressions (#35, #48, #71, #17, #79)", () 
       "修复工作区文件保存冲突。",
     );
     assert.equal(
+      extractFirstSentenceSummary("修复发布版本 v0.1.4 标题切分。第二句不应保留"),
+      "修复发布版本 v0.1.4 标题切分。",
+    );
+    assert.equal(
+      extractFirstSentenceSummary("Fix v0.1.4 title parsing. Second sentence dropped"),
+      "Fix v0.1.4 title parsing.",
+    );
+    assert.equal(
       resolveSessionSummaryTitle(
         { title: uuid, snippet: "定位弹窗滚动遮挡问题\n第二行", nativeSessionId: uuid, targetId: "codex-cli" },
       ),

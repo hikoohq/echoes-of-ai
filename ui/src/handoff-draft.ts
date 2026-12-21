@@ -1,5 +1,5 @@
 import type { PaperSelectOption, WorkspaceOption } from "@hikoo-core/ai-weaver-ui/react";
-import { isBareUuidString, resolveSessionSummaryTitle } from "../../src/session-display.js";
+import { extractFirstSentenceSummary, isBareUuidString } from "../../src/session-display.js";
 import type { EchoCatalogResponse, EchoSessionItem, EchoTurnOutcome } from "./echoes-types.js";
 import { t } from "./i18n.js";
 
@@ -63,12 +63,15 @@ export function formatIncompleteFeedback(res: EchoTurnOutcome): { title: string;
 
 export function deriveHandoffSourceSummary(
   item: Pick<EchoSessionItem, "title" | "snippet" | "note" | "nativeSessionId" | "echoKey" | "targetId" | "harnessId">,
-  catalog?: EchoCatalogResponse,
+  _catalog?: EchoCatalogResponse,
 ): string {
   const raw = item.title?.trim() ?? "";
   if (raw && !isBareUuidString(raw)) return raw.slice(0, 120);
-  const resolved = resolveSessionSummaryTitle(item, catalog);
-  return resolved && !isBareUuidString(resolved) ? resolved.slice(0, 120) : "";
+  const fromSnippet = extractFirstSentenceSummary(item.snippet);
+  if (fromSnippet) return fromSnippet.slice(0, 120);
+  const fromNote = extractFirstSentenceSummary(item.note);
+  if (fromNote) return fromNote.slice(0, 120);
+  return "";
 }
 
 export function deriveHandoffDefaultTitle(
@@ -90,11 +93,10 @@ export function resolveInitialRelayWorkspaceId(
   itemWorkspaceId: string | undefined,
   recentIds: readonly string[],
 ): string {
-  const standalone = workspaces.filter((ws) => !ws.hasGroup);
-  const matched = itemWorkspaceId ? standalone.find((ws) => ws.id === itemWorkspaceId)?.id : undefined;
-  const active = standalone.filter((ws) => !ws.archived);
+  const active = workspaces.filter((ws) => !ws.hasGroup && !ws.archived);
+  const matched = itemWorkspaceId ? active.find((ws) => ws.id === itemWorkspaceId)?.id : undefined;
   const recentMatch = recentIds.find((id) => active.some((ws) => ws.id === id));
-  return matched ?? recentMatch ?? active[0]?.id ?? standalone[0]?.id ?? "";
+  return matched ?? recentMatch ?? active[0]?.id ?? "";
 }
 
 export function resolveInitialTargetChoice(
