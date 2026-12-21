@@ -323,7 +323,7 @@ export class EchoesArchive {
       : { workspaceId, includeNative: false });
     const found = items.find((item) => item.echoKey === echoKey && (!memberId || item.memberId === memberId));
     if (found) return found;
-    throw notFound("这条会话的原始记录已经找不到了（可能已被移动或清理）。请先刷新「AI的回响」列表，或到原 AI 应用里确认。", {
+    throw notFound("这条会话的原始记录已经找不到了（可能已被移动或清理）。请先刷新「历史会话」列表，或到原 AI 应用里确认。", {
       code: "RECORD_NOT_FOUND",
       echoKey,
     });
@@ -376,7 +376,7 @@ export class EchoesArchive {
         causeCode === "ENOENT" ||
         /has no readable log|\bENOENT\b|not found/i.test(msg)
       ) {
-        throw notFound("这条会话的原始记录已经找不到了（可能已被移动或清理）。请先刷新「AI的回响」列表，或到原 AI 应用里确认。", {
+        throw notFound("这条会话的原始记录已经找不到了（可能已被移动或清理）。请先刷新「历史会话」列表，或到原 AI 应用里确认。", {
           code: "RECORD_NOT_FOUND",
         });
       }
@@ -532,7 +532,7 @@ export class EchoesArchive {
           (!params.nativeSessionId || item.nativeSessionId === params.nativeSessionId),
       );
       if (!match) {
-        throw notFound("这条会话的原始记录已经找不到了（可能已被移动或清理）。请先刷新「AI的回响」列表，或到原 AI 应用里确认。", {
+        throw notFound("这条会话的原始记录已经找不到了（可能已被移动或清理）。请先刷新「历史会话」列表，或到原 AI 应用里确认。", {
           code: "RECORD_NOT_FOUND",
           workspaceId: params.workspaceId,
           ...(params.recordId ? { recordId: params.recordId } : {}),

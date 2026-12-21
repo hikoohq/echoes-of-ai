@@ -1,7 +1,7 @@
 import { i18n, tr, type MessageBundle } from "@hikoo-core/ai-weaver-ui";
 
 const ECHOES_MESSAGES: MessageBundle = {
-  "echoes.tabs.aria": { "zh-CN": "AI 的回响分区", en: "Echoes of AI sections" },
+  "echoes.tabs.aria": { "zh-CN": "历史会话分区", en: "History sections" },
   "echoes.tabs.sessions": { "zh-CN": "会话记录", en: "Sessions" },
   "echoes.tabs.sources": { "zh-CN": "来源管理", en: "Sources" },
   "echoes.tabs.knowledge": { "zh-CN": "知识沉淀", en: "Knowledge" },
@@ -43,6 +43,15 @@ const ECHOES_MESSAGES: MessageBundle = {
 
   "echoes.sessions.listTitle": { "zh-CN": "会话记录", en: "Sessions" },
   "echoes.sessions.listAria": { "zh-CN": "会话记录列表", en: "Session history list" },
+  "echoes.sessions.listLoading": { "zh-CN": "正在读取会话记录…", en: "Loading sessions…" },
+  "echoes.sessions.filterDynamicHint": {
+    "zh-CN": "接入引擎或同步会话后，将自动出现按工作区、AI 引擎与标签筛选。",
+    en: "Workspace, AI engine, and tag filters appear automatically once engines are connected or sessions are synced.",
+  },
+  "echoes.sessions.emptyDynamicFiltersHint": {
+    "zh-CN": "接入本机 AI 引擎或在「来源管理」启用对应会话目录后，此处将自动呈现历史记录及工作区、引擎与标签筛选。",
+    en: "Connect a local AI engine or enable session sources in Sources to browse history with workspace, engine, and tag filters.",
+  },
   "echoes.sessions.searchPh": { "zh-CN": "检索会话…", en: "Search sessions…" },
   "echoes.sessions.indexMenu": { "zh-CN": "索引选项", en: "Index options" },
   "echoes.sessions.refreshIndex": { "zh-CN": "同步搜索索引", en: "Sync Search Index" },
@@ -64,8 +73,8 @@ const ECHOES_MESSAGES: MessageBundle = {
   "echoes.sessions.batchCount": { "zh-CN": "已选 {count} 条", en: "{count} selected" },
   "echoes.sessions.selectVisible": { "zh-CN": "全选当前({count})", en: "Select Visible ({count})" },
   "echoes.sessions.clearChecks": { "zh-CN": "清空", en: "Clear" },
-  "echoes.sessions.distillAction": { "zh-CN": "忆庭提炼…", en: "Distill…" },
-  "echoes.sessions.distillShort": { "zh-CN": "忆庭提炼", en: "Distill" },
+  "echoes.sessions.distillAction": { "zh-CN": "知识提炼…", en: "Distill…" },
+  "echoes.sessions.distillShort": { "zh-CN": "知识提炼", en: "Distill" },
   "echoes.sessions.continue": { "zh-CN": "延续会话", en: "Continue" },
   "echoes.sessions.toRelay": { "zh-CN": "转入多身份工作台续聊", en: "Continue in Relay" },
   "echoes.sessions.handoff": { "zh-CN": "跨身份交接…", en: "Handoff…" },
@@ -162,20 +171,20 @@ const ECHOES_MESSAGES: MessageBundle = {
   "echoes.historian.l1Label": { "zh-CN": "全局知识库 (L1)", en: "Global Knowledge (L1)" },
   "echoes.historian.l3Label": { "zh-CN": "工作区纪要 (L3)", en: "Workspace Chronicle (L3)" },
   "echoes.historian.l2Label": { "zh-CN": "仓库知识 (L2)", en: "Repository Knowledge (L2)" },
-  "echoes.historian.standaloneIdTitle": { "zh-CN": "默认忆庭身份（仅写入全局默认 ~/.hikoo/historian.json）", en: "Default Knowledge Identity (~/.hikoo/historian.json)" },
+  "echoes.historian.standaloneIdTitle": { "zh-CN": "默认知识提炼身份（仅写入全局默认 ~/.hikoo/historian.json）", en: "Default Knowledge Identity (~/.hikoo/historian.json)" },
   "echoes.historian.standaloneIdSub": { "zh-CN": "独立窗口仅读写全局 L1 知识库；切换身份仅更新默认身份字段，不覆盖其他全局策略。", en: "Standalone window manages L1 global notes; changing identity patches only the identity field." },
-  "echoes.historian.standaloneIdPh": { "zh-CN": "选择默认忆庭身份或本机原生引擎…", en: "Choose default Knowledge identity or engine…" },
-  "echoes.historian.standaloneIdSaved": { "zh-CN": "已更新全局默认忆庭身份。", en: "Updated global default Knowledge identity." },
+  "echoes.historian.standaloneIdPh": { "zh-CN": "选择默认知识提炼身份或本机原生引擎…", en: "Choose default Knowledge identity or engine…" },
+  "echoes.historian.standaloneIdSaved": { "zh-CN": "已更新全局默认知识提炼身份。", en: "Updated global default Knowledge identity." },
   "echoes.historian.distillFromSessions": { "zh-CN": "从会话提炼…", en: "Distill from Sessions…" },
 
-  "echoes.enqueue.title": { "zh-CN": "入队忆庭知识提炼", en: "Queue Knowledge Distillation" },
+  "echoes.enqueue.title": { "zh-CN": "入队知识提炼", en: "Queue Knowledge Distillation" },
   "echoes.enqueue.eyebrow": { "zh-CN": "轻量触发 · 统一在「知识库 → 提炼任务」审阅入库", en: "Lightweight Trigger · Review Draft in Knowledge → Distill Jobs" },
   "echoes.enqueue.selectedCount": { "zh-CN": "已选 {count} 条离线会话作为提炼素材", en: "{count} offline session(s) selected as source material" },
   "echoes.enqueue.policyGlobal": { "zh-CN": "生效策略：全局默认", en: "Active Policy: Global Default" },
   "echoes.enqueue.policyOverride": { "zh-CN": "生效策略：工作区覆写", en: "Active Policy: Workspace Override" },
-  "echoes.enqueue.adjustPolicy": { "zh-CN": "调整忆庭策略 →", en: "Adjust Knowledge Policy →" },
-  "echoes.enqueue.missingId": { "zh-CN": "尚未配置忆庭默认身份。可先在下方临时指定身份，或前往「忆庭配置」设置全局默认身份。", en: "No default Knowledge identity configured. Pick a one-off identity below or set a global default in Knowledge Config." },
-  "echoes.enqueue.centerUnavailable": { "zh-CN": "忆庭任务中心当前不可用，请确认主应用「如AI所书」已就绪。", en: "Knowledge Job Center is currently unavailable. Check that As AI Has Written is ready." },
+  "echoes.enqueue.adjustPolicy": { "zh-CN": "调整知识提炼策略 →", en: "Adjust Knowledge Policy →" },
+  "echoes.enqueue.missingId": { "zh-CN": "尚未配置知识库默认身份。可先在下方临时指定身份，或前往「知识库配置」设置全局默认身份。", en: "No default Knowledge identity configured. Pick a one-off identity below or set a global default in Knowledge Config." },
+  "echoes.enqueue.centerUnavailable": { "zh-CN": "知识任务中心当前不可用，请确认主应用「如AI所书」已就绪。", en: "Knowledge Job Center is currently unavailable. Check that As AI Has Written is ready." },
   "echoes.enqueue.targetTier": { "zh-CN": "预期落盘层级", en: "Target Knowledge Tier" },
   "echoes.enqueue.identityOverride": { "zh-CN": "执行身份（留空则沿用生效策略）", en: "Identity (Leave blank for active policy)" },
   "echoes.enqueue.topic": { "zh-CN": "主题标签（可选）", en: "Topic (Optional)" },
@@ -184,11 +193,12 @@ const ECHOES_MESSAGES: MessageBundle = {
   "echoes.enqueue.instructionPh": { "zh-CN": "例如：提炼关键结论、踩坑点与后续行动项，保留来源会话引用。", en: "e.g. Extract key decisions, pitfalls, and action items with session citations." },
   "echoes.enqueue.submit": { "zh-CN": "入队提炼任务", en: "Queue Distillation" },
   "echoes.enqueue.cancel": { "zh-CN": "取消", en: "Cancel" },
-  "echoes.enqueue.toastTitle": { "zh-CN": "已加入忆庭提炼队列", en: "Queued Knowledge Distillation" },
+  "echoes.enqueue.toastTitle": { "zh-CN": "已加入知识提炼队列", en: "Queued Knowledge Distillation" },
   "echoes.enqueue.toastAction": { "zh-CN": "查看提炼任务 →", en: "View Distill Job →" },
-  "echoes.enqueue.statusQueued": { "zh-CN": "已入队忆庭提炼任务，可前往「知识库 → 提炼任务」查看进度与审阅草稿。", en: "Queued distillation job. Track progress and review draft in Knowledge → Distill Jobs." },
+  "echoes.enqueue.statusQueued": { "zh-CN": "已入队知识提炼任务，可前往「知识库 → 提炼任务」查看进度与审阅草稿。", en: "Queued distillation job. Track progress and review draft in Knowledge → Distill Jobs." },
 
-  "echoes.guide.title": { "zh-CN": "AI的回响 · 速查指引", en: "Echoes of AI · Quick Guide" },
+  "echoes.guide.title": { "zh-CN": "历史会话 · 速查指引", en: "History · Quick Guide" },
+  "echoes.guide.goKnowledge": { "zh-CN": "前往知识沉淀", en: "Open Knowledge" },
   "echoes.guide.subtitle": {
     "zh-CN": "把电脑上各个 AI 工具的聊天记录收在一起，随时搜索、接着聊。只读取，不改原记录。",
     en: "Collects chat histories from your AI tools in one place to search and resume — read-only, originals untouched.",
@@ -275,8 +285,8 @@ const ECHOES_MESSAGES: MessageBundle = {
     en: "Workspace seat sessions require cross-identity handoff",
   },
   "echoes.continue.workspaceText": {
-    "zh-CN": "项目组成员会话不支持在回响中直接续接，请点击「跨身份交接…」开新会话，或在如AI所书中继续。",
-    en: "Group member sessions cannot be continued directly in Echoes. Start a cross-identity handoff or continue in As AI Has Written.",
+    "zh-CN": "项目组成员会话不支持在历史会话中直接续接，请点击「跨身份交接…」开新会话，或在如AI所书中继续。",
+    en: "Group member sessions cannot be continued directly in History. Start a cross-identity handoff or continue in As AI Has Written.",
   },
   "echoes.continue.handoffAction": {
     "zh-CN": "跨身份交接",
@@ -335,16 +345,16 @@ const ECHOES_MESSAGES: MessageBundle = {
     en: "Standalone mode only reads/writes the global L1 knowledge base. Save the default identity via the bottom bar without overwriting other global policies.",
   },
   "echoes.historian.standaloneIdShort": {
-    "zh-CN": "默认忆庭身份",
-    en: "Default Historian identity",
+    "zh-CN": "默认知识提炼身份",
+    en: "Default Knowledge identity",
   },
   "echoes.historian.discardIdentityTitle": {
-    "zh-CN": "放弃未保存的默认忆庭身份？",
-    en: "Discard unsaved default Historian identity?",
+    "zh-CN": "放弃未保存的默认知识提炼身份？",
+    en: "Discard unsaved default Knowledge identity?",
   },
   "echoes.historian.discardIdentityText": {
-    "zh-CN": "默认忆庭身份修改尚未保存，离开后将恢复原设置。",
-    en: "Your default Historian identity change has not been saved and will be reverted if you leave.",
+    "zh-CN": "默认知识提炼身份修改尚未保存，离开后将恢复原设置。",
+    en: "Your default Knowledge identity change has not been saved and will be reverted if you leave.",
   },
   "echoes.detail.noteDiscardTabText": {
     "zh-CN": "当前会话的标签或备注修改尚未保存，切换页签后会丢失未保存改动。",
@@ -373,6 +383,322 @@ const ECHOES_MESSAGES: MessageBundle = {
   "echoes.sources.saveBeforeSync": {
     "zh-CN": "请先点击底部「保存」使启用生效后再同步",
     en: "Save changes in the bottom bar before syncing this source",
+  },
+  "echoes.handoff.targetIdentity": {
+    "zh-CN": "身份 · {name}",
+    en: "Identity · {name}",
+  },
+  "echoes.handoff.targetIdentityDup": {
+    "zh-CN": "身份 · {name} ({id})",
+    en: "Identity · {name} ({id})",
+  },
+  "echoes.handoff.targetHarness": {
+    "zh-CN": "AI 引擎 · {name}",
+    en: "AI Engine · {name}",
+  },
+  "echoes.handoff.targetHarnessDup": {
+    "zh-CN": "AI 引擎 · {name} ({id})",
+    en: "AI Engine · {name} ({id})",
+  },
+  "echoes.handoff.incompleteTitle": {
+    "zh-CN": "首轮未完成",
+    en: "First Turn Incomplete",
+  },
+  "echoes.handoff.incompleteDefault": {
+    "zh-CN": "首轮执行未完成。",
+    en: "The first turn did not complete.",
+  },
+  "echoes.handoff.incompleteRecordId": {
+    "zh-CN": "已分配记录：{id}（草稿已保留，可直接重试或手动排查）。",
+    en: "Assigned record: {id} (draft preserved; you can retry or inspect it directly).",
+  },
+  "echoes.handoff.incompleteNotClosed": {
+    "zh-CN": "临时会话未能自动关闭，无需重发，可在会话列表中确认状态。",
+    en: "The temporary session did not close automatically. No need to resend; check its status in the sessions list.",
+  },
+  "echoes.handoff.defaultTitlePrefix": {
+    "zh-CN": "交接：{title}",
+    en: "Handoff: {title}",
+  },
+  "echoes.handoff.autoPreviewOk": {
+    "zh-CN": "已自动生成交接预览（摘录 {count} 条消息），可按需调整后确认。",
+    en: "Auto-generated handoff preview ({count} messages excerpted). Review or edit before confirming.",
+  },
+  "echoes.handoff.autoPreviewTruncated": {
+    "zh-CN": "已自动生成交接预览（摘录 {count} 条消息，更早或超长内容已按上限截断），可按需调整后确认。",
+    en: "Auto-generated handoff preview ({count} messages excerpted; older or oversized content was truncated). Review or edit before confirming.",
+  },
+  "echoes.handoff.previewOk": {
+    "zh-CN": "已生成预览（实际摘录 {count} 条消息），可按需修改后确认。",
+    en: "Preview generated ({count} messages excerpted). Edit as needed before confirming.",
+  },
+  "echoes.handoff.previewTruncated": {
+    "zh-CN": "已生成预览（实际摘录 {count} 条消息，更早或超长内容已按上限截断），可按需修改后确认。",
+    en: "Preview generated ({count} messages excerpted; older or oversized content was truncated). Edit as needed before confirming.",
+  },
+  "echoes.handoff.turnsError": {
+    "zh-CN": "请输入 1～50 之间的整数轮数。",
+    en: "Enter an integer between 1 and 50.",
+  },
+  "echoes.handoff.turnsRangeError": {
+    "zh-CN": "摘录最近轮数需为 1～50 之间的整数。",
+    en: "Recent turns must be an integer between 1 and 50.",
+  },
+  "echoes.handoff.previewStaleError": {
+    "zh-CN": "摘录参数已变更，请先点击「生成交接预览」更新正文后再提交。",
+    en: "Excerpt settings changed. Regenerate the handoff preview before submitting.",
+  },
+  "echoes.handoff.relayUnavailable": {
+    "zh-CN": "当前未启用多身份接力工作台。",
+    en: "Multi-identity Relay Workbench is not enabled.",
+  },
+  "echoes.handoff.workspaceRequired": {
+    "zh-CN": "请先选择一个已登记的工作区（可前往「工作区」新建工作区）。",
+    en: "Select a registered workspace first (or create one in Workspaces).",
+  },
+  "echoes.handoff.workspaceRequiredShort": {
+    "zh-CN": "请先选择一个已登记的工作区。",
+    en: "Select a registered workspace first.",
+  },
+  "echoes.handoff.standalonePromptRequired": {
+    "zh-CN": "请输入要发往原独立会话的续接消息。",
+    en: "Enter a follow-up message for the standalone session.",
+  },
+  "echoes.handoff.standaloneFailTitle": {
+    "zh-CN": "无法直接续接原独立会话",
+    en: "Unable to Continue Standalone Session",
+  },
+  "echoes.handoff.nativeTargetMissing": {
+    "zh-CN": "未找到与 {engine} 兼容的 AI 引擎，跨引擎请改用「跨身份交接」。",
+    en: "No AI engine compatible with {engine} was found. Use Cross-Identity Handoff for another engine.",
+  },
+  "echoes.handoff.nativeTargetMissingShort": {
+    "zh-CN": "未找到与 {engine} 兼容的 AI 引擎。",
+    en: "No AI engine compatible with {engine} was found.",
+  },
+  "echoes.handoff.targetRequired": {
+    "zh-CN": "请先选择目标身份或 AI 引擎。",
+    en: "Select a target identity or AI engine first.",
+  },
+  "echoes.handoff.cwdRequired": {
+    "zh-CN": "请选择工作目录。",
+    en: "Select a working directory.",
+  },
+  "echoes.handoff.promptRequired": {
+    "zh-CN": "请先生成或填写交接上下文提示词。",
+    en: "Generate or enter the handoff context prompt first.",
+  },
+  "echoes.handoff.titleRelay": {
+    "zh-CN": "转入多身份工作台续聊",
+    en: "Continue in Relay Workbench",
+  },
+  "echoes.handoff.titleHandoff": {
+    "zh-CN": "跨身份交接开新会话",
+    en: "Cross-Identity Handoff",
+  },
+  "echoes.handoff.titleContinueNative": {
+    "zh-CN": "延续外部原生会话（{engine}）",
+    en: "Continue Native Session ({engine})",
+  },
+  "echoes.handoff.titleContinueStandalone": {
+    "zh-CN": "延续独立会话",
+    en: "Continue Standalone Session",
+  },
+  "echoes.handoff.eyebrowRelay": {
+    "zh-CN": "多身份接力工作台 · 预载历史上下文",
+    en: "Relay Workbench · Preload History Context",
+  },
+  "echoes.handoff.eyebrowHandoff": {
+    "zh-CN": "跨身份交接 · 预览后启动",
+    en: "Cross-Identity Handoff · Preview Before Launch",
+  },
+  "echoes.handoff.eyebrowContinueNative": {
+    "zh-CN": "接管同引擎原生会话",
+    en: "Resume Same-Engine Native Session",
+  },
+  "echoes.handoff.eyebrowContinueStandalone": {
+    "zh-CN": "续接原独立记录",
+    en: "Resume Standalone Record",
+  },
+  "echoes.handoff.submitRelay": {
+    "zh-CN": "转入工作台并续聊",
+    en: "Open in Relay Workbench",
+  },
+  "echoes.handoff.submitHandoff": {
+    "zh-CN": "确认交接并开新会话",
+    en: "Confirm Handoff & Start",
+  },
+  "echoes.handoff.submitStandalone": {
+    "zh-CN": "发送续接消息",
+    en: "Send Follow-up",
+  },
+  "echoes.handoff.submitNative": {
+    "zh-CN": "确认延续",
+    en: "Continue Session",
+  },
+  "echoes.handoff.switchToHandoff": {
+    "zh-CN": "改用跨身份交接",
+    en: "Switch to Cross-Identity Handoff",
+  },
+  "echoes.handoff.relayNoticeEmbedded": {
+    "zh-CN": "将自动摘录该会话近期上下文并写入所选工作区的多身份接力账本，随后直接跳转「聊天」多身份工作台续聊（随时切换不同 AI 身份或派发子 Agent）。",
+    en: "Recent context will be excerpted into the selected workspace's Relay ledger, then opened in Chat Relay Workbench to continue with any AI identity or subagent.",
+  },
+  "echoes.handoff.relayNoticeStandalone": {
+    "zh-CN": "将自动摘录该会话近期上下文并写入所选工作区的多身份接力账本；当前为独立窗口，创建后请切回主窗「聊天 → 多身份工作台」继续对话。",
+    en: "Recent context will be excerpted into the selected workspace's Relay ledger. Because this is a standalone window, switch back to Chat -> Relay Workbench in the main window to continue.",
+  },
+  "echoes.handoff.workspaceLabel": {
+    "zh-CN": "目标工作区",
+    en: "Target Workspace",
+  },
+  "echoes.handoff.workspaceHint": {
+    "zh-CN": "多身份接力线程及其账本将归属此工作区目录",
+    en: "The relay thread and its ledger will belong to this workspace directory.",
+  },
+  "echoes.handoff.workspaceLoading": {
+    "zh-CN": "正在读取工作区…",
+    en: "Loading workspaces...",
+  },
+  "echoes.handoff.workspacePlaceholder": {
+    "zh-CN": "请选择独立工作区",
+    en: "Select a standalone workspace",
+  },
+  "echoes.handoff.workspaceEmptyHint": {
+    "zh-CN": "暂无可用独立工作区（已绑定项目组的工作区不可用于多身份接力），请先新建独立工作区。",
+    en: "No standalone workspaces available (workspaces bound to a project group cannot be used for Relay). Create a standalone workspace first.",
+  },
+  "echoes.handoff.workspaceEmptyNotice": {
+    "zh-CN": "暂无可用独立工作区（已绑定项目组的工作区不可用于多身份接力），请先在「工作区」或「多身份工作台」新建独立工作区。",
+    en: "No standalone workspaces available (group-bound workspaces cannot be used for Relay). Create one in Workspaces or Relay Workbench first.",
+  },
+  "echoes.handoff.initialTargetLabel": {
+    "zh-CN": "初始身份 / AI 引擎（可选）",
+    en: "Initial Identity / AI Engine (Optional)",
+  },
+  "echoes.handoff.initialTargetHint": {
+    "zh-CN": "进入接力工作台后每一轮均可随时切换",
+    en: "You can switch identities on any turn inside Relay Workbench.",
+  },
+  "echoes.handoff.initialTargetAria": {
+    "zh-CN": "初始身份 / AI 引擎",
+    en: "Initial Identity / AI Engine",
+  },
+  "echoes.handoff.initialTargetPh": {
+    "zh-CN": "默认进入后自选",
+    en: "Choose after opening (default)",
+  },
+  "echoes.handoff.maxTurnsLabel": {
+    "zh-CN": "摘录最近轮数（1～50）",
+    en: "Recent Turns to Excerpt (1-50)",
+  },
+  "echoes.handoff.relayTitleLabel": {
+    "zh-CN": "接力线程标题（可选）",
+    en: "Relay Thread Title (Optional)",
+  },
+  "echoes.handoff.relayTitlePh": {
+    "zh-CN": "历史会话转入",
+    en: "Imported from Sessions",
+  },
+  "echoes.handoff.includeTools": {
+    "zh-CN": "包含工具调用摘要",
+    en: "Include tool call summaries",
+  },
+  "echoes.handoff.noteLabel": {
+    "zh-CN": "补充交接说明（可选）",
+    en: "Additional Handoff Note (Optional)",
+  },
+  "echoes.handoff.relayNotePh": {
+    "zh-CN": "例如：接着定位并修复剩余边界用例",
+    en: "e.g., Continue diagnosing and fixing remaining edge cases",
+  },
+  "echoes.handoff.standaloneNoticeNamed": {
+    "zh-CN": "将按原独立记录「{record}」（引擎：{engine}）发送续接消息；若原属主不符或安装已移除，可直接切换为跨身份交接。",
+    en: "Sends a follow-up to standalone record \"{record}\" (Engine: {engine}). If ownership changed or the engine was removed, switch to Cross-Identity Handoff.",
+  },
+  "echoes.handoff.standaloneNotice": {
+    "zh-CN": "将按原独立记录（引擎：{engine}）发送续接消息；若原属主不符或安装已移除，可直接切换为跨身份交接。",
+    en: "Sends a follow-up to the original standalone record (Engine: {engine}). If ownership changed or the engine was removed, switch to Cross-Identity Handoff.",
+  },
+  "echoes.handoff.standalonePromptLabel": {
+    "zh-CN": "续接消息",
+    en: "Follow-up Message",
+  },
+  "echoes.handoff.standalonePromptHint": {
+    "zh-CN": "发送后将在后台续跑，稍后自动同步新回复",
+    en: "Runs in the background after sending and syncs new replies automatically.",
+  },
+  "echoes.handoff.standalonePromptPh": {
+    "zh-CN": "输入要继续推进的指令…",
+    en: "Enter the next instruction to continue...",
+  },
+  "echoes.handoff.nativeTargetLabel": {
+    "zh-CN": "兼容目标身份 / AI 引擎（仅限 {engine}）",
+    en: "Compatible Identity / AI Engine ({engine} only)",
+  },
+  "echoes.handoff.targetLabel": {
+    "zh-CN": "目标身份 / AI 引擎",
+    en: "Target Identity / AI Engine",
+  },
+  "echoes.handoff.nativeTargetHint": {
+    "zh-CN": "原生续接仅支持同引擎目标；如需切到其他引擎，请改用跨身份交接。",
+    en: "Native resume only supports the same engine. Use Cross-Identity Handoff to switch engines.",
+  },
+  "echoes.handoff.targetPh": {
+    "zh-CN": "请选择本机原生引擎或自定义身份",
+    en: "Select a local engine or custom identity",
+  },
+  "echoes.handoff.nativeTargetEmpty": {
+    "zh-CN": "暂无匹配 {engine} 的已登记 AI 引擎或身份，请先登记或切换为跨身份交接。",
+    en: "No registered AI engine or identity matches {engine}. Register one first or switch to Cross-Identity Handoff.",
+  },
+  "echoes.handoff.targetEmpty": {
+    "zh-CN": "暂无可用身份或 AI 引擎。",
+    en: "No available identities or AI engines.",
+  },
+  "echoes.handoff.cwdLabel": {
+    "zh-CN": "工作目录",
+    en: "Working Directory",
+  },
+  "echoes.handoff.cwdHint": {
+    "zh-CN": "会话将在此工作目录启动",
+    en: "The session will launch in this working directory.",
+  },
+  "echoes.handoff.cwdPickerTitle": {
+    "zh-CN": "选择会话工作目录",
+    en: "Select Session Working Directory",
+  },
+  "echoes.handoff.newTitleLabel": {
+    "zh-CN": "新会话标题（可选）",
+    en: "New Session Title (Optional)",
+  },
+  "echoes.handoff.handoffNotePh": {
+    "zh-CN": "例如：重点接着修完单元测试",
+    en: "e.g., Focus on finishing the remaining unit tests",
+  },
+  "echoes.handoff.generatePreviewBtn": {
+    "zh-CN": "生成交接预览",
+    en: "Generate Handoff Preview",
+  },
+  "echoes.handoff.previewPromptLabel": {
+    "zh-CN": "交接正文预览（可编辑）",
+    en: "Handoff Prompt Preview (Editable)",
+  },
+  "echoes.handoff.previewPromptPh": {
+    "zh-CN": "点击上方「生成交接预览」，确认无误后再提交…",
+    en: "Click Generate Handoff Preview above, review it, then submit...",
+  },
+  "echoes.handoff.nativeFirstPromptLabel": {
+    "zh-CN": "首条续接消息（可选）",
+    en: "First Follow-up Message (Optional)",
+  },
+  "echoes.handoff.nativeFirstPromptHint": {
+    "zh-CN": "留空则只接管登记会话；填写后将在后台发送并稍后同步新回复",
+    en: "Leave blank to attach only; if provided, it will be sent in the background and sync replies automatically.",
+  },
+  "echoes.handoff.nativeFirstPromptPh": {
+    "zh-CN": "可选：直接发一条续接指令…",
+    en: "Optional: send a follow-up instruction immediately...",
   },
 };
 

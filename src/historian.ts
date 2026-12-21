@@ -60,7 +60,7 @@ export const jobSchema = z.strictObject({ jobId: nonEmptyStringSchema });
 type WorkspaceLocation = { root: string; document: NonNullable<Awaited<ReturnType<typeof readWorkspaceFile>>> };
 type HistorianChange = { historianChanged: true; distillJob?: Omit<HistorianJobSnapshot, "draft"> } | { knowledgeChanged: true };
 const center = "hikoo.as-ai-has-written", enqueueMethod = "historian.jobs.enqueueEchoes";
-const centerUnavailable = () => failedPrecondition("忆庭任务中心当前不可用，请确认主应用「如AI所书」已就绪。", { code: "HISTORIAN_CENTER_UNAVAILABLE" });
+const centerUnavailable = () => failedPrecondition("知识任务中心当前不可用，请确认主应用「如AI所书」已就绪。", { code: "HISTORIAN_CENTER_UNAVAILABLE" });
 const absent = (error: unknown) => (error as NodeJS.ErrnoException).code === "ENOENT";
 
 export class EchoesHistorian {
@@ -81,7 +81,7 @@ export class EchoesHistorian {
 
   private requireFeatureEnabled() {
     if (!isHistorianFeatureEnabled(this.historianMode))
-      throw failedPrecondition("忆庭功能即将上线，当前暂未开放。", { code: HISTORIAN_COMING_SOON_CODE });
+      throw failedPrecondition("知识库功能即将上线，当前暂未开放。", { code: HISTORIAN_COMING_SOON_CODE });
   }
 
   private async workspace(workspaceId: string): Promise<WorkspaceLocation> {
@@ -147,7 +147,7 @@ export class EchoesHistorian {
 
   async setDefaultIdentity({ identityId, harnessId }: z.infer<typeof defaultHistorianIdentitySchema>) {
     this.requireFeatureEnabled();
-    if ((identityId || harnessId) && !await this.identityName({ identityId, harnessId })) throw notFound("忆庭身份不存在，请重新选择。");
+    if ((identityId || harnessId) && !await this.identityName({ identityId, harnessId })) throw notFound("知识提炼身份不存在，请重新选择。");
     await patchGlobalHistorianConfig(this.archive.homeDir, { identityId, harnessId });
     this.changed({ historianChanged: true });
     return this.configGet({});
@@ -202,12 +202,12 @@ export class EchoesHistorian {
 
   async distill({ echoKeys, sources, identityId, harnessId, instruction, targetTier, workspaceId, repoId, topic }: z.infer<typeof distillSchema>) {
     this.requireFeatureEnabled();
-    if (this.disposed) throw failedPrecondition("忆庭已停止。");
+    if (this.disposed) throw failedPrecondition("知识提炼已停止。");
     const home = this.archive.homeDir;
     const [targets, identity] = await Promise.all([
       this.targets({ tier: targetTier, workspaceId, repoId }), this.identityName({ identityId, harnessId }),
     ]);
-    if (!identity) throw notFound("忆庭身份不存在，请重新选择。");
+    if (!identity) throw notFound("知识提炼身份不存在，请重新选择。");
     this.knowledge.resolveFolder({ tier: targetTier, workspaceId, repoId }, targets);
     const cwd = targets[0]?.workspaceRoot ?? (workspaceId ? (await this.workspace(workspaceId)).root : undefined);
     const sessions = await this.collectSources({ echoKeys, sources });
@@ -216,7 +216,7 @@ export class EchoesHistorian {
       await mkdir(defaultCwd, { mode: 0o700 }).catch(error => { if (error.code !== "EEXIST") throw error; });
       if (!(await lstat(defaultCwd)).isDirectory()) throw failedPrecondition("全局知识目录不可用。");
     }
-    if (this.disposed) throw failedPrecondition("忆庭已停止。");
+    if (this.disposed) throw failedPrecondition("知识提炼已停止。");
     return this.runner.start({ identityId, harnessId, instruction, sources: sessions, targetTier, repoId, cwd, defaultCwd, topic });
   }
 

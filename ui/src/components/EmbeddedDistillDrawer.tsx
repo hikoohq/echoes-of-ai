@@ -143,7 +143,7 @@ export function EmbeddedDistillDrawer({
       closeOnBackdrop={!hasDraft}
       busy={submitting}
       size="lg"
-      title={t("echoes.enqueue.title", "入队忆庭知识提炼")}
+      title={t("echoes.enqueue.title", "入队知识提炼")}
       eyebrow={t("echoes.enqueue.eyebrow", "轻量触发 · 统一在「知识库 → 提炼任务」审阅入库")}
       footer={
         <>
@@ -181,21 +181,21 @@ export function EmbeddedDistillDrawer({
               onOpenPolicyConfig(sharedWorkspaceId);
             }}
           >
-            {t("echoes.enqueue.adjustPolicy", "调整忆庭策略 →")}
+            {t("echoes.enqueue.adjustPolicy", "调整知识提炼策略 →")}
           </Button>
         </div>
 
         {centerUnavailable && (
           <Notice
             tone="warn"
-            text={t("echoes.enqueue.centerUnavailable", "忆庭任务中心当前不可用，请确认主应用「如AI所书」已就绪。")}
+            text={t("echoes.enqueue.centerUnavailable", "知识任务中心当前不可用，请确认主应用「如AI所书」已就绪。")}
           />
         )}
 
         {!centerUnavailable && missingIdentity && (
           <div className="echoes-missing-banner" role="status">
             <span className="echoes-missing-banner-text">
-              {t("echoes.enqueue.missingId", "尚未配置忆庭默认身份。可先在下方临时指定身份，或前往「忆庭配置」设置全局默认身份。")}
+              {t("echoes.enqueue.missingId", "尚未配置知识库默认身份。可先在下方临时指定身份，或前往「知识库配置」设置全局默认身份。")}
             </span>
             <Button
               size="small"
@@ -205,7 +205,7 @@ export function EmbeddedDistillDrawer({
                 onOpenPolicyConfig(sharedWorkspaceId);
               }}
             >
-              {t("echoes.enqueue.adjustPolicy", "调整忆庭策略 →")}
+              {t("echoes.enqueue.adjustPolicy", "调整知识提炼策略 →")}
             </Button>
           </div>
         )}
@@ -229,7 +229,7 @@ export function EmbeddedDistillDrawer({
             emptyLabel={t("echoes.enqueue.policyGlobal", "生效策略：全局默认")}
             placeholder={
               historianConfig?.identityName ||
-              t("echoes.historian.standaloneIdPh", "选择默认忆庭身份或本机原生引擎…")
+              t("echoes.historian.standaloneIdPh", "选择默认知识提炼身份或本机原生引擎…")
             }
           />
         </Field>

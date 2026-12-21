@@ -1,7 +1,7 @@
 import { PLUGIN_MANIFEST_VERSION, PLUGIN_PROTOCOL_MAJOR, type PluginManifest } from "@hikoo-core/ai-law-contracts";
 
 export const PLUGIN_ID = "hikoo.echoes-of-ai";
-export const PLUGIN_NAME = "AI的回响 · Echoes of AI";
+export const PLUGIN_NAME = "历史会话 · History";
 
 
 export const PLUGIN_MANIFEST: PluginManifest = {

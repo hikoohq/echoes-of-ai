@@ -302,7 +302,7 @@ export const SessionDetailPane = memo(function SessionDetailPane({
                   ? [
                       {
                         id: "distill",
-                        label: t("echoes.sessions.distillAction", "忆庭提炼…"),
+                        label: t("echoes.sessions.distillAction", "知识提炼…"),
                         onSelect: onDistill,
                       },
                     ]

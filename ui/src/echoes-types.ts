@@ -199,7 +199,7 @@ export function matchFieldLabel(field: EchoSearchHit["matchField"]): string {
 
 export function echoesErrorOverrides(): VortexErrorOverrides {
   const notFound =
-    "这条会话的原始记录已经找不到了（可能已被移动或清理）。请先刷新「AI的回响」列表，或到原 AI 应用里确认。";
+    "这条会话的原始记录已经找不到了（可能已被移动或清理）。请先刷新「历史会话」列表，或到原 AI 应用里确认。";
   const permDenied =
     "暂时读不到这条会话的正文，Hikoo 没有权限访问该引擎的历史记录目录。请检查目录权限后重试。";
   return {
@@ -215,7 +215,7 @@ export function errorText(err: unknown): string {
   const detailCode = typeof obj?.details?.code === "string" ? obj.details.code : undefined;
   const rawMsg = typeof err === "string" ? err : typeof obj?.message === "string" ? obj.message : "";
   if (detailCode === "RECORD_NOT_FOUND" || /has no readable log/i.test(rawMsg)) {
-    return "这条会话的原始记录已经找不到了（可能已被移动或清理）。请先刷新「AI的回响」列表，或到原 AI 应用里确认。";
+    return "这条会话的原始记录已经找不到了（可能已被移动或清理）。请先刷新「历史会话」列表，或到原 AI 应用里确认。";
   }
   if (detailCode === "PERMISSION_DENIED" || /\b(EACCES|EPERM)\b|permission denied/i.test(rawMsg)) {
     return "暂时读不到这条会话的正文，Hikoo 没有权限访问该引擎的历史记录目录。请检查目录权限后重试。";
@@ -268,7 +268,7 @@ export function buildOutcomeNotice(label: string, res: EchoTurnOutcome & { start
   if (res.closed) {
     parts.push("临时会话已自动关闭。");
   } else {
-    parts.push("消息已处理完，回复已保存在「AI的回响」中。临时会话未能自动关闭，无需重发，可在会话列表中确认状态。");
+    parts.push("消息已处理完，回复已保存在「历史会话」中。临时会话未能自动关闭，无需重发，可在会话列表中确认状态。");
   }
   return {
     tone: res.closed ? "ok" : "warn",

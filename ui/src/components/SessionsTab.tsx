@@ -100,6 +100,7 @@ export interface SessionsTabProps {
   onRelayItem?: (item: EchoSessionItem) => void;
   relayAvailable?: boolean;
   onDistillItems?: (items: EchoSessionItem[]) => void;
+  onOpenSources?: () => void;
 }
 
 const TIME_RANGE_MS: Record<string, number> = {
@@ -170,6 +171,7 @@ export const SessionsTab = memo(function SessionsTab({
   onRelayItem,
   relayAvailable = false,
   onDistillItems,
+  onOpenSources,
 }: SessionsTabProps) {
   const tier = useViewportTier();
   const locale = useUiLocale();
@@ -697,17 +699,27 @@ export const SessionsTab = memo(function SessionsTab({
               </>
             }
             listToolbar={
-              <FilterBar
-                state={filterState}
-                onChange={onFilterChange}
-                fields={filterFields}
-                sorts={sorts}
-                quickLimit={1}
-                searchPlaceholder={t("echoes.sessions.searchPh", "检索会话…")}
-                resultCount={rows.length}
-                density={density}
-                onDensityChange={setDensity}
-              />
+              <>
+                <FilterBar
+                  state={filterState}
+                  onChange={onFilterChange}
+                  fields={filterFields}
+                  sorts={sorts}
+                  quickLimit={1}
+                  searchPlaceholder={t("echoes.sessions.searchPh", "检索会话…")}
+                  resultCount={rows.length}
+                  density={density}
+                  onDensityChange={setDensity}
+                />
+                {items.length === 0 && !listLoading && !isSearching && !filtersActive && (
+                  <p className="sp-meta" data-echoes-dynamic-filter-hint="true">
+                    {t(
+                      "echoes.sessions.filterDynamicHint",
+                      "接入引擎或同步会话后，将自动出现按工作区、AI 引擎与标签筛选。",
+                    )}
+                  </p>
+                )}
+              </>
             }
             list={
               <WorkbenchList
@@ -762,6 +774,10 @@ export const SessionsTab = memo(function SessionsTab({
                             </Button>
                           )}
                         </>
+                      ) : tier === "mobile" && onOpenSources ? (
+                        <Button size="small" variant="quiet" onClick={onOpenSources}>
+                          {t("echoes.guide.s.handoffActionSources", "设置收集范围")}
+                        </Button>
                       ) : undefined
                     }
                   />
@@ -810,10 +826,28 @@ export const SessionsTab = memo(function SessionsTab({
                   ) : (
                     <EmptyState
                       center
-                      title={t("echoes.sessions.selectTitle", "选择一条会话回看")}
-                      text={t("echoes.sessions.selectText", "可按来源、AI 引擎、工作区与标签筛选历史对话，支持全文检索、延续会话与跨身份预览交接。")}
+                      title={
+                        items.length === 0
+                          ? t("echoes.sessions.emptyAll", "当前来源范围内暂无会话记录。")
+                          : t("echoes.sessions.selectTitle", "选择一条会话回看")
+                      }
+                      text={
+                        items.length === 0
+                          ? t(
+                              "echoes.sessions.emptyDynamicFiltersHint",
+                              "接入本机 AI 引擎或在「来源管理」启用对应会话目录后，此处将自动呈现历史记录及工作区、引擎与标签筛选。",
+                            )
+                          : t(
+                              "echoes.sessions.selectText",
+                              "可按来源、AI 引擎、工作区与标签筛选历史对话，支持全文检索、延续会话与跨身份预览交接。",
+                            )
+                      }
                       actions={
-                        tier === "mobile" ? (
+                        items.length === 0 && onOpenSources ? (
+                          <Button size="small" variant="primary" onClick={onOpenSources}>
+                            {t("echoes.guide.s.handoffActionSources", "设置收集范围")}
+                          </Button>
+                        ) : tier === "mobile" ? (
                           <Button size="small" onClick={handleDetailBack}>
                             {t("echoes.sessions.backList", "返回列表")}
                           </Button>

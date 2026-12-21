@@ -78,6 +78,89 @@ const KNOWN_ENGINE_LABELS: Readonly<Record<string, string>> = {
   "zed-desktop": "Zed",
 };
 
+export const HANDOFF_MAX_TURNS_MIN = 1;
+export const HANDOFF_MAX_TURNS_MAX = 50;
+export const HANDOFF_MAX_TURNS_DEFAULT = 12;
+
+/**
+ * Strictly validates handoff/relay turn count input (1–50 integer, #48).
+ * Rejects negative, zero, decimal, non-numeric, or out-of-range values instead of silently clamping.
+ */
+export function parseHandoffMaxTurns(
+  raw: string,
+): { ok: true; value: number } | { ok: false } {
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) return { ok: false };
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < HANDOFF_MAX_TURNS_MIN || parsed > HANDOFF_MAX_TURNS_MAX) {
+    return { ok: false };
+  }
+  return { ok: true, value: parsed };
+}
+
+export interface HandoffPreviewParams {
+  maxTurns: string;
+  includeTools: boolean;
+  note: string;
+}
+
+export function buildHandoffPreviewParamsSig(params: HandoffPreviewParams): string {
+  return `${params.maxTurns.trim()}\0${params.includeTools ? "1" : "0"}\0${params.note.trim()}`;
+}
+
+export interface HandoffPreviewStartSnapshot {
+  seq: number;
+  promptEditRev: number;
+  cwdEditRev: number;
+  paramsSig: string;
+}
+
+export interface HandoffPreviewCurrentState {
+  seq: number;
+  promptEditRev: number;
+  cwdEditRev: number;
+  currentCwd: string;
+  paramsSig: string;
+}
+
+export interface HandoffPreviewReconcileResult {
+  stale: boolean;
+  applyPrompt: boolean;
+  applyCwd: boolean;
+}
+
+/**
+ * Guards async handoff preview responses against out-of-order arrival and user manual edits (#48).
+ */
+export function reconcileHandoffPreviewResponse(
+  started: HandoffPreviewStartSnapshot,
+  current: HandoffPreviewCurrentState,
+  suggestedCwd?: string,
+): HandoffPreviewReconcileResult {
+  if (started.seq !== current.seq || started.paramsSig !== current.paramsSig) {
+    return { stale: true, applyPrompt: false, applyCwd: false };
+  }
+  const applyPrompt = started.promptEditRev === current.promptEditRev;
+  const applyCwd =
+    Boolean(suggestedCwd?.trim()) &&
+    !current.currentCwd.trim() &&
+    started.cwdEditRev === current.cwdEditRev;
+  return { stale: false, applyPrompt, applyCwd };
+}
+
+/**
+ * True when preview parameters changed after a preview was generated and the user has not
+ * manually edited the prompt since then (#48).
+ */
+export function isHandoffPreviewStale(state: {
+  generatedParamsSig: string | null;
+  currentParamsSig: string;
+  promptCustomized: boolean;
+}): boolean {
+  if (!state.generatedParamsSig || state.promptCustomized) return false;
+  return state.generatedParamsSig !== state.currentParamsSig;
+}
+
 function clean(value?: string | null): string {
   return typeof value === "string" ? value.trim() : "";
 }

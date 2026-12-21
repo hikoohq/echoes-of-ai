@@ -335,8 +335,8 @@ export function EchoesApp() {
     }
     if (currentTab === "knowledge" && defaultIdentityDirtyRef.current) {
       setPendingNoteConfirm({
-        title: t("echoes.historian.discardIdentityTitle", "放弃未保存的默认忆庭身份？"),
-        text: t("echoes.historian.discardIdentityText", "默认忆庭身份修改尚未保存，离开后将恢复原设置。"),
+        title: t("echoes.historian.discardIdentityTitle", "放弃未保存的默认知识提炼身份？"),
+        text: t("echoes.historian.discardIdentityText", "默认知识提炼身份修改尚未保存，离开后将恢复原设置。"),
         confirmLabel: t("echoes.detail.noteDiscardConfirm", "放弃并切换"),
         onConfirm: () => {
           resetDefaultIdentityRef.current();
@@ -1385,7 +1385,7 @@ export function EchoesApp() {
       defaultIdentityDraft.commit(submittedKey, "echoes-standalone-default-identity");
       toast.push({
         tone: "ok",
-        text: t("echoes.historian.standaloneIdSaved", "已更新全局默认忆庭身份。"),
+        text: t("echoes.historian.standaloneIdSaved", "已更新全局默认知识提炼身份。"),
         sound: "knock",
       });
     } catch (err) {
@@ -1450,7 +1450,7 @@ export function EchoesApp() {
       setDistillOpen(false);
       toast.push({
         tone: "ok",
-        title: t("echoes.enqueue.toastTitle", "已加入忆庭提炼队列"),
+        title: t("echoes.enqueue.toastTitle", "已加入知识提炼队列"),
         text: params.topic || t("echoes.enqueue.selectedCount", "已选 {count} 条离线会话作为提炼素材", { count: distillTargets.length }),
         sound: "stamp",
         durationMs: 5200,
@@ -1492,7 +1492,7 @@ export function EchoesApp() {
       if (targets.length > MAX_DISTILL_SESSIONS) {
         toast.push({
           tone: "warn",
-          text: `单次忆庭提炼最多勾选 ${MAX_DISTILL_SESSIONS} 条会话，已按上限截取。`,
+          text: `单次知识提炼最多勾选 ${MAX_DISTILL_SESSIONS} 条会话，已按上限截取。`,
         });
       }
       const nextScope = sessionScopeKey(limited);
@@ -1537,7 +1537,7 @@ export function EchoesApp() {
         ...(item.createdAt ? { createdAt: item.createdAt } : {}),
       }));
       const ref = decodeIdentityKey(params.identityId);
-      if (!ref) throw new Error("请先选择用于执行忆庭提炼的身份。");
+      if (!ref) throw new Error("请先选择用于执行知识提炼的身份。");
       activeDistillScopeRef.current = sessionScopeKey(distillTargets);
       setActiveDistillTarget({ tier: "global" });
       const started = await bridge.invoke<HistorianJobStarted>("echoes.historian.distill", {
@@ -1566,7 +1566,7 @@ export function EchoesApp() {
           })
           .catch(() => {});
       }
-      toast.push({ tone: "info", text: "已派发忆庭提炼任务（后台生成草稿中）…" });
+      toast.push({ tone: "info", text: "已派发知识提炼任务（后台生成草稿中）…" });
       return started;
     },
     [bridge, distillTargets, sharedDistillWorkspace?.id, toast],
@@ -1579,7 +1579,7 @@ export function EchoesApp() {
         const snap = await bridge.invoke<HistorianJobSnapshot>("echoes.historian.jobCancel", { jobId });
         distillJobsCacheRef.current.set(snap.jobId, snap);
         setActiveDistillJob(snap);
-        toast.push({ tone: "info", text: "已取消本次忆庭提炼。" });
+        toast.push({ tone: "info", text: "已取消本次知识提炼。" });
       } catch (err) {
         const msg = errorText(err);
         toast.push({ tone: "error", text: msg });
@@ -1735,6 +1735,7 @@ export function EchoesApp() {
         onRelayItem={handleRelayItem}
         relayAvailable={Boolean((catalog as EchoCatalogResponse & { relayAvailable?: boolean }).relayAvailable)}
         onDistillItems={historianEnabled ? handleDistillItems : undefined}
+        onOpenSources={() => guardCurrentTabLeave(() => setActiveTab("sources"))}
       />
     ),
     [
@@ -1830,20 +1831,20 @@ export function EchoesApp() {
         <div className="echoes-knowledge-wrap">
           <div className="echoes-standalone-id-bar">
             <ConfigSectionCard
-              title={t("echoes.historian.standaloneIdTitle", "默认忆庭身份（仅写入全局默认 ~/.hikoo/historian.json）")}
+              title={t("echoes.historian.standaloneIdTitle", "默认知识提炼身份（仅写入全局默认 ~/.hikoo/historian.json）")}
               subtitle={t("echoes.historian.standaloneIdSubUnified", "独立窗口仅读写全局 L1 知识库；调整默认身份后请点击底部保存栏落盘，不覆盖其他全局策略。")}
               dirty={defaultIdentityDraft.dirty}
             >
               <div className="echoes-standalone-id-row">
                 <div className="echoes-standalone-id-picker">
                   <IdentitySelect
-                    label={t("echoes.historian.standaloneIdTitle", "默认忆庭身份")}
+                    label={t("echoes.historian.standaloneIdTitle", "默认知识提炼身份")}
                     options={distillIdentities}
                     value={defaultIdentityDraft.draft}
                     disabled={savingDefaultIdentity}
                     allowEmpty
                     emptyLabel={t("echoes.sessions.clearChecks", "清空")}
-                    placeholder={t("echoes.historian.standaloneIdPh", "选择默认忆庭身份或本机原生引擎…")}
+                    placeholder={t("echoes.historian.standaloneIdPh", "选择默认知识提炼身份或本机原生引擎…")}
                     emptyAction={{
                       label: tr("shared.identity.emptyScanBtn", "尚未登记本机 AI 工具 · 一键扫描登记"),
                       hint: tr(
@@ -1886,7 +1887,7 @@ export function EchoesApp() {
             saving={savingDefaultIdentity}
             dirtySections={
               defaultIdentityDraft.dirty
-                ? [{ id: "default-identity", label: t("echoes.historian.standaloneIdShort", "默认忆庭身份") }]
+                ? [{ id: "default-identity", label: t("echoes.historian.standaloneIdShort", "默认知识提炼身份") }]
                 : undefined
             }
             errorText={defaultIdentitySaveError}
@@ -2023,7 +2024,7 @@ export function EchoesApp() {
   const guideBand = guide.open ? (
     <ProgressiveGuidePanel
       storageKey="hikoo.guide.echoes"
-      title={t("echoes.guide.title", "AI的回响 · 速查指引")}
+      title={t("echoes.guide.title", "历史会话 · 速查指引")}
       subtitle={t(
         "echoes.guide.subtitle",
         "把电脑上各个 AI 工具的聊天记录收在一起，随时搜索、接着聊。只读取，不改原记录。",
@@ -2099,7 +2100,7 @@ export function EchoesApp() {
           tabs={tabs}
           activeId={activeTab}
           onChange={(id) => handleTabChange(id as EchoesTabId)}
-          ariaLabel={t("echoes.tabs.aria", "AI 的回响分区")}
+          ariaLabel={t("echoes.tabs.aria", "历史会话分区")}
           trailing={
             <div className="echoes-tabs-trailing">
               {indexingLabel && (
@@ -2223,7 +2224,7 @@ export function EchoesApp() {
         <HistorianDistillDrawer
           open={distillOpen}
           onClose={() => setDistillOpen(false)}
-          title={t("echoes.enqueue.title", "入队忆庭知识提炼")}
+          title={t("echoes.enqueue.title", "入队知识提炼")}
           eyebrow={t("echoes.historian.l1Label", "全局知识库 (L1)")}
           identities={distillIdentities}
           defaultIdentityId={defaultDistillIdentityId}

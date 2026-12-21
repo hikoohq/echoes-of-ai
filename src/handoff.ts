@@ -100,7 +100,7 @@ export class EchoesHandoff {
     } finally {
       const { closeError } = await this.closeHandle(sessionId);
       const closeWarning = !sendError && closeError
-        ? "消息已处理完，回复已保存在「AI的回响」中。临时会话未能自动关闭，无需重发，可在会话列表中确认状态。"
+        ? "消息已处理完，回复已保存在「历史会话」中。临时会话未能自动关闭，无需重发，可在会话列表中确认状态。"
         : undefined;
       if (!this.disposed) {
         this.onChanged({
