@@ -44,6 +44,11 @@ import {
   type EchoWarning,
   type SourceKind,
 } from "../echoes-types.js";
+import {
+  buildEchoWarningsSignature,
+  formatEchoWarningMessage,
+  resolveEchoSessionTitle,
+} from "../echoes-session-display.js";
 import { t } from "../i18n.js";
 import { SessionDetailPane } from "./SessionDetailPane.js";
 
@@ -118,10 +123,6 @@ const MATCH_FIELD_RANK: Readonly<Record<EchoSearchHit["matchField"], number>> = 
 
 const getEchoKey = (item: EchoSessionItem) => item.echoKey;
 
-function rowTitle(item: EchoSessionItem): string {
-  return item.title?.trim() || item.nativeSessionId || item.echoKey;
-}
-
 function compareTimestampDesc(a: string, b: string): number {
   const ta = Date.parse(a);
   const tb = Date.parse(b);
@@ -180,6 +181,7 @@ export const SessionsTab = memo(function SessionsTab({
   const noteDirtyRef = useRef(false);
   const [pendingNav, setPendingNav] = useState<PendingNavigation | null>(null);
   const [resetToTranscriptSeq, setResetToTranscriptSeq] = useState(0);
+  const [dismissedWarningSig, setDismissedWarningSig] = useState("");
 
   const handleNoteDirtyChange = useCallback(
     (dirty: boolean) => {
@@ -386,7 +388,9 @@ export const SessionsTab = memo(function SessionsTab({
 
     const sorted = [...entries];
     if (sortBy === "title") {
-      sorted.sort((a, b) => rowTitle(a.item).localeCompare(rowTitle(b.item), "zh-CN"));
+      sorted.sort((a, b) =>
+        resolveEchoSessionTitle(a.item, catalog).localeCompare(resolveEchoSessionTitle(b.item, catalog), "zh-CN"),
+      );
     } else {
       sorted.sort((a, b) =>
         compareTimestampDesc(
@@ -631,7 +635,7 @@ export const SessionsTab = memo(function SessionsTab({
 
     const updatedText = shortTime(group.sortTimestamp || item.updatedAt || item.createdAt);
     return {
-      title: rowTitle(item),
+      title: resolveEchoSessionTitle(item, catalog),
       meta: metaParts.join(" · "),
       status,
       badge: badgeText,
@@ -646,12 +650,28 @@ export const SessionsTab = memo(function SessionsTab({
 
   const isSearching = Boolean(filterState.query.trim());
   const isBackgroundIndexing = Boolean(indexState?.running);
+  const warningSignature = buildEchoWarningsSignature(warnings);
+  const visibleWarning =
+    warnings.length > 0 && dismissedWarningSig !== warningSignature ? warnings[0] : null;
 
   return (
     <div className="echoes-tab-body">
-      {warnings.length > 0 && (
-        <div className="echoes-top-warnings">
-          <Notice tone="info" text={warnings[0].message} />
+      {visibleWarning && (
+        <div className="echoes-top-warnings" data-echoes-warning-banner="true">
+          <Notice
+            tone="info"
+            text={formatEchoWarningMessage(visibleWarning, catalog)}
+            actions={
+              <Button
+                size="small"
+                variant="quiet"
+                data-action="dismiss-warning"
+                onClick={() => setDismissedWarningSig(warningSignature)}
+              >
+                {t("echoes.warnings.dismiss", "关闭")}
+              </Button>
+            }
+          />
         </div>
       )}
 

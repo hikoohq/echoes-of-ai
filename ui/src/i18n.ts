@@ -285,8 +285,8 @@ const ECHOES_MESSAGES: MessageBundle = {
     en: "Workspace seat sessions require cross-identity handoff",
   },
   "echoes.continue.workspaceText": {
-    "zh-CN": "项目组成员会话不支持在历史会话中直接续接，请点击「跨身份交接…」开新会话，或在如AI所书中继续。",
-    en: "Group member sessions cannot be continued directly in History. Start a cross-identity handoff or continue in As AI Has Written.",
+    "zh-CN": "项目组成员会话不支持在历史会话中直接续接，请点击「跨身份交接…」开新会话，或在群聊工作台中继续。",
+    en: "Group member sessions cannot be continued directly in History. Start a cross-identity handoff or continue in Group Chat.",
   },
   "echoes.continue.handoffAction": {
     "zh-CN": "跨身份交接",
@@ -695,6 +695,22 @@ const ECHOES_MESSAGES: MessageBundle = {
   "echoes.handoff.nativeFirstPromptHint": {
     "zh-CN": "留空则只接管登记会话；填写后将在后台发送并稍后同步新回复",
     en: "Leave blank to attach only; if provided, it will be sent in the background and sync replies automatically.",
+  },
+  "echoes.handoff.workspaceBoundDup": {
+    "zh-CN": "工作区「{name}」已绑定项目组，请改选或新建独立工作区。",
+    en: "Workspace \"{name}\" is bound to a project group. Pick or create a standalone workspace.",
+  },
+  "echoes.warnings.nativeListFailed": {
+    "zh-CN": "无法读取 {engine} 的原生会话。",
+    en: "Unable to read native sessions for {engine}.",
+  },
+  "echoes.warnings.nativeListFailedGeneric": {
+    "zh-CN": "部分原生会话暂时无法读取。",
+    en: "Some native sessions could not be read.",
+  },
+  "echoes.warnings.dismiss": {
+    "zh-CN": "关闭",
+    en: "Dismiss",
   },
   "echoes.handoff.nativeFirstPromptPh": {
     "zh-CN": "可选：直接发一条续接指令…",

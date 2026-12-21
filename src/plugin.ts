@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { registerErrorRefs, type HistorianFeatureMode, type PluginModule } from "@hikoo-core/ai-law-contracts";
 import { resolveHikooHome } from "@hikoo-core/ai-scroll-spec";
+import { nonEmptyStringSchema, hikooIdSchema, z } from "@hikoo-core/ai-tide-core";
 import { definePlugin, rpcMethod } from "@hikoo-core/ai-tide-core/plugin";
 import { EchoesArchive, RELAY_PLUGIN } from "./archive.js";
 import type { EchoesAutoIndexOptions } from "./auto-indexer.js";
@@ -197,6 +198,39 @@ export const createEchoesOfAiPlugin = (
           indexer.request();
           return result;
         },
+      }),
+      "echoes.workspaces.quickCreate": rpcMethod({
+        access: "ownUi",
+        forbiddenMessage: OWN_UI_FORBIDDEN,
+        input: z.strictObject({
+          name: nonEmptyStringSchema,
+          rootPath: z.string().optional(),
+          id: hikooIdSchema.optional(),
+          tags: z.array(z.string()).max(32).optional(),
+          targets: z.array(z.strictObject({ sourcePath: nonEmptyStringSchema, targetName: hikooIdSchema.optional() })).max(32).optional(),
+          targetMode: z.enum(["isolated-copy", "in-place"]).optional(),
+          storageParentDir: nonEmptyStringSchema.optional(),
+        }),
+        handler: (p) => context.host.callCapability("groups", "workspaces.quickCreate", p, { pluginId: RELAY_PLUGIN }),
+      }),
+      "echoes.workspaces.inspectTargets": rpcMethod({
+        access: "ownUi",
+        forbiddenMessage: OWN_UI_FORBIDDEN,
+        input: z.strictObject({
+          paths: z.array(z.string()).max(32),
+          mode: z.enum(["isolated-copy", "in-place"]).optional(),
+          storageParentDir: z.string().optional(),
+        }),
+        handler: (p) => context.host.callCapability("groups", "workspaces.inspectTargets", p, { pluginId: RELAY_PLUGIN }),
+      }),
+      "echoes.workspaces.setArchived": rpcMethod({
+        access: "ownUi",
+        forbiddenMessage: OWN_UI_FORBIDDEN,
+        input: z.strictObject({
+          workspaceId: hikooIdSchema,
+          archived: z.boolean(),
+        }),
+        handler: (p) => context.host.callCapability("groups", "workspaces.setArchived", p, { pluginId: RELAY_PLUGIN }),
       }),
       "echoes.historian.distill": rpcMethod({
         access: "ownUi",

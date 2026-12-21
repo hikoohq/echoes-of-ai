@@ -526,9 +526,17 @@ body {
 }
 
 .echoes-drawer-form {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: var(--sp-space-3);
+  min-width: 0;
   max-width: 44rem;
+  padding-bottom: var(--sp-space-3);
+}
+
+.echoes-drawer-form > * {
+  min-width: 0;
+  flex-shrink: 0;
 }
 
 .echoes-drawer-form .paper-select,

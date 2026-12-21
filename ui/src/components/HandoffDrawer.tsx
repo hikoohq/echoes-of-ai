@@ -13,9 +13,12 @@ import {
   readRecentWorkspaceIds,
   recordRecentWorkspace,
   useUiLocale,
-  type PaperSelectOption,
   type WorkspaceOption,
+  type WorkspaceQuickCreateInput,
+  type WorkspaceQuickCreateResult,
+  type WorkspaceSelectHandle,
 } from "@hikoo-core/ai-weaver-ui/react";
+import type { WorkspaceInspectTargetsResult, WorkspaceTargetMode } from "@hikoo-core/ai-law-contracts";
 import {
   HANDOFF_MAX_TURNS_DEFAULT,
   buildHandoffPreviewParamsSig,
@@ -34,8 +37,22 @@ import {
   type EchoTurnOutcome,
   type HandoffPreviewResponse,
 } from "../echoes-types.js";
+import {
+  buildHandoffTargetOptions,
+  deriveHandoffDefaultTitle,
+  deriveHandoffSourceSummary,
+  formatHandoffPreviewNotice,
+  formatIncompleteFeedback,
+  getHandoffDrawerCopy,
+  mergeHandoffWorkspaceOptions,
+  parseTargetChoice,
+  resolveInitialRelayWorkspaceId,
+  resolveInitialTargetChoice,
+  validateHandoffSessionSubmit,
+  type HandoffModalMode,
+} from "../handoff-draft.js";
 
-export type HandoffModalMode = "handoff" | "continue-native" | "continue-standalone" | "relay";
+export type { HandoffModalMode };
 
 export interface HandoffDrawerProps {
   open: boolean;
@@ -71,62 +88,13 @@ export interface HandoffDrawerProps {
     includeTools: boolean;
     note?: string;
   }) => Promise<EchoHandoffToRelayResponse>;
-}
-
-function buildTargetOptions(
-  catalog: EchoCatalogResponse,
-  compatibleTargetId?: string,
-): PaperSelectOption[] {
-  const harnessById = new Map(catalog.harnesses.map((h) => [h.id, h]));
-  const identityNames = new Map<string, number>();
-  for (const identity of catalog.identities) {
-    identityNames.set(identity.name, (identityNames.get(identity.name) ?? 0) + 1);
-  }
-  const harnessNames = new Map<string, number>();
-  for (const harness of catalog.harnesses) {
-    harnessNames.set(harness.name, (harnessNames.get(harness.name) ?? 0) + 1);
-  }
-  const out: PaperSelectOption[] = [];
-  for (const identity of catalog.identities) {
-    if ((identity as { default?: boolean }).default) continue;
-    const linked = harnessById.get(identity.harness);
-    if (compatibleTargetId && linked?.targetId !== compatibleTargetId) continue;
-    const dup = (identityNames.get(identity.name) ?? 0) > 1;
-    out.push({
-      value: `identity:${identity.id}`,
-      label: dup
-        ? t("echoes.handoff.targetIdentityDup", "身份 · {name} ({id})", { name: identity.name, id: identity.id })
-        : t("echoes.handoff.targetIdentity", "身份 · {name}", { name: identity.name }),
-    });
-  }
-  for (const harness of catalog.harnesses) {
-    if (compatibleTargetId && harness.targetId !== compatibleTargetId) continue;
-    const dup = (harnessNames.get(harness.name) ?? 0) > 1;
-    out.push({
-      value: `harness:${harness.id}`,
-      label: dup
-        ? t("echoes.handoff.targetHarnessDup", "AI 引擎 · {name} ({id})", { name: harness.name, id: harness.id })
-        : t("echoes.handoff.targetHarness", "AI 引擎 · {name}", { name: harness.name }),
-    });
-  }
-  return out;
-}
-
-function formatIncompleteFeedback(res: EchoTurnOutcome): { title: string; text: string } {
-  const parts: string[] = [res.error || t("echoes.handoff.incompleteDefault", "首轮执行未完成。")];
-  if (res.recordId) {
-    parts.push(
-      t("echoes.handoff.incompleteRecordId", "已分配记录：{id}（草稿已保留，可直接重试或手动排查）。", {
-        id: res.recordId,
-      }),
-    );
-  }
-  if (!res.closed) {
-    parts.push(
-      t("echoes.handoff.incompleteNotClosed", "临时会话未能自动关闭，无需重发，可在会话列表中确认状态。"),
-    );
-  }
-  return { title: t("echoes.handoff.incompleteTitle", "首轮未完成"), text: parts.join(" ") };
+  onCreateWorkspace?: (input: WorkspaceQuickCreateInput) => Promise<WorkspaceQuickCreateResult>;
+  onInspectTargets?: (input: {
+    paths: string[];
+    mode: WorkspaceTargetMode;
+    storageParentDir?: string;
+  }) => Promise<WorkspaceInspectTargetsResult>;
+  onUnarchiveWorkspace?: (workspaceId: string) => Promise<void>;
 }
 
 export function HandoffDrawer({
@@ -142,6 +110,9 @@ export function HandoffDrawer({
   onExecuteHandoff,
   onContinueSession,
   onToRelay,
+  onCreateWorkspace,
+  onInspectTargets,
+  onUnarchiveWorkspace,
 }: HandoffDrawerProps) {
   const locale = useUiLocale();
   const fieldPrefix = useId();
@@ -156,6 +127,9 @@ export function HandoffDrawer({
   const [previewBusy, setPreviewBusy] = useState(false);
   const [submitBusy, setSubmitBusy] = useState(false);
   const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [localWorkspaces, setLocalWorkspaces] = useState<WorkspaceOption[]>([]);
+  const [unarchivedWorkspaceIds, setUnarchivedWorkspaceIds] = useState<string[]>([]);
+  const workspaceSelectRef = useRef<WorkspaceSelectHandle | null>(null);
   const [inlineFeedback, setInlineFeedback] = useState<{
     tone: "info" | "error";
     title?: string;
@@ -209,23 +183,12 @@ export function HandoffDrawer({
 
   const compatibleTargetId = mode === "continue-native" ? item?.targetId : undefined;
   const targetOptions = useMemo(
-    () => buildTargetOptions(catalog, compatibleTargetId),
+    () => buildHandoffTargetOptions(catalog, compatibleTargetId),
     [catalog, compatibleTargetId, locale],
   );
   const allWorkspaceOptions = useMemo<WorkspaceOption[]>(
-    () =>
-      catalog.workspaces.map((ws) => ({
-        id: ws.id,
-        name: ws.name,
-        rootPath: ws.rootPath,
-        description: ws.description,
-        userTags: ws.userTags,
-        archived: ws.archived,
-        hasGroup: ws.hasGroup,
-        groupName: ws.groupName,
-        groupLifecycle: ws.groupLifecycle,
-      })),
-    [catalog.workspaces],
+    () => mergeHandoffWorkspaceOptions(catalog.workspaces, localWorkspaces, unarchivedWorkspaceIds),
+    [catalog.workspaces, localWorkspaces, unarchivedWorkspaceIds],
   );
   const workspaceOptions = useMemo<WorkspaceOption[]>(
     () => allWorkspaceOptions.filter((ws) => !ws.hasGroup),
@@ -263,45 +226,25 @@ export function HandoffDrawer({
     setMaxTurns(initialMaxTurns);
     setIncludeTools(false);
     setNote("");
-    setTitle(
-      item.title
-        ? (mode === "relay"
-            ? item.title
-            : t("echoes.handoff.defaultTitlePrefix", "交接：{title}", { title: item.title })
-          ).slice(0, 120)
-        : "",
-    );
+    const latestCatalog = catalogRef.current;
+    setTitle(deriveHandoffDefaultTitle(item, mode, latestCatalog));
     setPrompt("");
     setSubmitAttempted(false);
     setInlineFeedback(null);
+    setLocalWorkspaces([]);
+    setUnarchivedWorkspaceIds([]);
 
-    const latestCatalog = catalogRef.current;
-    const standaloneWorkspaces = latestCatalog.workspaces.filter((ws) => !ws.hasGroup);
-    const matchedWs = item.workspaceId
-      ? standaloneWorkspaces.find((ws) => ws.id === item.workspaceId)?.id
-      : undefined;
-    const activeWorkspaces = standaloneWorkspaces.filter((ws) => !ws.archived);
-    const recentMatch = readRecentWorkspaceIds().find((id) => activeWorkspaces.some((ws) => ws.id === id));
-    setWorkspaceId(matchedWs ?? recentMatch ?? activeWorkspaces[0]?.id ?? standaloneWorkspaces[0]?.id ?? "");
+    const latestWorkspaceOpts: WorkspaceOption[] = latestCatalog.workspaces.map((ws) => ({
+      id: ws.id,
+      name: ws.name,
+      rootPath: ws.rootPath,
+      archived: ws.archived,
+      hasGroup: ws.hasGroup,
+    }));
+    setWorkspaceId(resolveInitialRelayWorkspaceId(latestWorkspaceOpts, item.workspaceId, readRecentWorkspaceIds()));
 
-    if (mode === "continue-standalone") {
-      setTargetChoice("");
-      return;
-    }
-    const opts = buildTargetOptions(latestCatalog, mode === "continue-native" ? item.targetId : undefined);
-    const preferredHarness =
-      mode === "continue-native" && item.harnessId
-        ? latestCatalog.harnesses.find((h) => h.id === item.harnessId && h.targetId === item.targetId)
-        : undefined;
-    const matchingHarness =
-      preferredHarness ?? latestCatalog.harnesses.find((h) => h.targetId === item.targetId);
-    if (mode === "continue-native" && matchingHarness) {
-      setTargetChoice(`harness:${matchingHarness.id}`);
-    } else if (opts.length > 0) {
-      setTargetChoice(opts[0].value);
-    } else {
-      setTargetChoice("");
-    }
+    const opts = buildHandoffTargetOptions(latestCatalog, mode === "continue-native" ? item.targetId : undefined);
+    setTargetChoice(resolveInitialTargetChoice(latestCatalog, mode, item, opts));
 
     // #48: auto-generate initial handoff preview on open while guarding against late overwrite of manual edits.
     if (mode === "handoff") {
@@ -339,20 +282,7 @@ export function HandoffDrawer({
             generatedPreviewSigRef.current = started.paramsSig;
             promptCustomizedRef.current = false;
             setPrompt(res.prompt);
-            setInlineFeedback({
-              tone: "info",
-              text: res.truncated
-                ? t(
-                    "echoes.handoff.autoPreviewTruncated",
-                    "已自动生成交接预览（摘录 {count} 条消息，更早或超长内容已按上限截断），可按需调整后确认。",
-                    { count: res.messageCount },
-                  )
-                : t(
-                    "echoes.handoff.autoPreviewOk",
-                    "已自动生成交接预览（摘录 {count} 条消息），可按需调整后确认。",
-                    { count: res.messageCount },
-                  ),
-            });
+            setInlineFeedback({ tone: "info", text: formatHandoffPreviewNotice(res, true) });
           }
         })
         .catch((err) => {
@@ -376,13 +306,36 @@ export function HandoffDrawer({
   const engineLabel =
     resolveHarnessDisplayName(catalog, item.targetId, item.harnessId) ??
     formatTargetDisplayLabel(item.targetId, undefined, item.targetId);
-  const recordLabel = item.title?.trim() || "";
+  const recordLabel = deriveHandoffSourceSummary(item, catalog);
 
-  const parseTarget = (): { identity?: string; harness?: string } => {
-    if (targetChoice.startsWith("identity:")) return { identity: targetChoice.slice(9) };
-    if (targetChoice.startsWith("harness:")) return { harness: targetChoice.slice(8) };
-    return {};
-  };
+  const handleInlineCreateWorkspace = onCreateWorkspace
+    ? async (input: WorkspaceQuickCreateInput): Promise<WorkspaceQuickCreateResult> => {
+        const created = await onCreateWorkspace(input);
+        setLocalWorkspaces((prev) => [
+          {
+            id: created.id,
+            name: created.name || input.name,
+            rootPath: created.rootPath || input.rootPath || "",
+            archived: false,
+            hasGroup: false,
+          },
+          ...prev.filter((ws) => ws.id !== created.id),
+        ]);
+        setWorkspaceId(created.id);
+        setInlineFeedback(null);
+        recordRecentWorkspace(created.id);
+        return created;
+      }
+    : undefined;
+
+  const handleInlineUnarchiveWorkspace = onUnarchiveWorkspace
+    ? async (targetWorkspaceId: string) => {
+        await onUnarchiveWorkspace(targetWorkspaceId);
+        setUnarchivedWorkspaceIds((prev) =>
+          prev.includes(targetWorkspaceId) ? prev : [...prev, targetWorkspaceId],
+        );
+      }
+    : undefined;
 
   const pushErrorNotice = (payload: { title?: string; text: string }, allowSwitchHandoff = false) => {
     const canSwitch = allowSwitchHandoff && mode !== "handoff" && mode !== "relay";
@@ -437,20 +390,7 @@ export function HandoffDrawer({
         generatedPreviewSigRef.current = started.paramsSig;
         promptCustomizedRef.current = false;
         setPrompt(res.prompt);
-        setInlineFeedback({
-          tone: "info",
-          text: res.truncated
-            ? t(
-                "echoes.handoff.previewTruncated",
-                "已生成预览（实际摘录 {count} 条消息，更早或超长内容已按上限截断），可按需修改后确认。",
-                { count: res.messageCount },
-              )
-            : t(
-                "echoes.handoff.previewOk",
-                "已生成预览（实际摘录 {count} 条消息），可按需修改后确认。",
-                { count: res.messageCount },
-              ),
-        });
+        setInlineFeedback({ tone: "info", text: formatHandoffPreviewNotice(res, false) });
       }
     } catch (err) {
       if (seq !== previewSeqRef.current) return;
@@ -467,7 +407,11 @@ export function HandoffDrawer({
         pushErrorNotice({ text: t("echoes.handoff.relayUnavailable", "当前未启用多身份接力工作台。") });
         return;
       }
-      if (!workspaceId) {
+      const pendingInlineCreate = Boolean(workspaceSelectRef.current?.isCreateOpen());
+      if (pendingInlineCreate) {
+        const createErr = workspaceSelectRef.current?.validatePendingCreate();
+        if (createErr) return;
+      } else if (!workspaceId) {
         pushErrorNotice({
           text: t("echoes.handoff.workspaceRequired", "请先选择一个已登记的工作区（可前往「工作区」新建工作区）。"),
         });
@@ -481,17 +425,30 @@ export function HandoffDrawer({
       }
       setSubmitBusy(true);
       try {
-        const ref = parseTarget();
+        let resolvedWorkspaceId = workspaceId;
+        if (workspaceSelectRef.current?.isCreateOpen()) {
+          const createdId = await workspaceSelectRef.current.commitPendingCreate();
+          if (!createdId) return;
+          resolvedWorkspaceId = createdId;
+        }
+        if (!resolvedWorkspaceId) {
+          pushErrorNotice({
+            text: t("echoes.handoff.workspaceRequired", "请先选择一个已登记的工作区（可前往「工作区」新建工作区）。"),
+          });
+          focusFormField(`${fieldPrefix}-workspace`);
+          return;
+        }
+        const ref = parseTargetChoice(targetChoice);
         await onToRelay({
           echoKey: item.echoKey,
-          workspaceId,
+          workspaceId: resolvedWorkspaceId,
           ...ref,
           title: title.trim() || undefined,
           maxTurns: parsedTurns.value,
           includeTools,
           note: note.trim() || undefined,
         });
-        recordRecentWorkspace(workspaceId);
+        recordRecentWorkspace(resolvedWorkspaceId);
         onClose();
       } catch (err) {
         pushErrorNotice({ text: errorText(err) });
@@ -528,49 +485,23 @@ export function HandoffDrawer({
       return;
     }
 
-    const ref = parseTarget();
-    if (!ref.identity && !ref.harness) {
-      pushErrorNotice(
-        {
-          text:
-            mode === "continue-native"
-              ? t("echoes.handoff.nativeTargetMissing", "未找到与 {engine} 兼容的 AI 引擎，跨引擎请改用「跨身份交接」。", {
-                  engine: engineLabel,
-                })
-              : t("echoes.handoff.targetRequired", "请先选择目标身份或 AI 引擎。"),
-        },
-        mode === "continue-native",
-      );
-      focusFormField(`${fieldPrefix}-target`);
-      return;
-    }
-    if (!cwd.trim()) {
-      pushErrorNotice({ text: t("echoes.handoff.cwdRequired", "请选择工作目录。") });
-      focusFormField(`${fieldPrefix}-cwd`);
-      return;
-    }
-    if (mode === "handoff" && !parsedTurns.ok) {
-      pushErrorNotice({ text: t("echoes.handoff.turnsRangeError", "摘录最近轮数需为 1～50 之间的整数。") });
-      focusFormField(`${fieldPrefix}-max-turns`);
-      return;
-    }
-    if (mode === "handoff" && !prompt.trim()) {
-      pushErrorNotice({ text: t("echoes.handoff.promptRequired", "请先生成或填写交接上下文提示词。") });
-      focusFormField(`${fieldPrefix}-prompt`);
-      return;
-    }
-    if (
-      mode === "handoff" &&
-      isHandoffPreviewStale({
+    const ref = parseTargetChoice(targetChoice);
+    const validationErr = validateHandoffSessionSubmit({
+      mode,
+      hasTarget: Boolean(ref.identity || ref.harness),
+      engineLabel,
+      cwd,
+      turnsValid: parsedTurns.ok,
+      prompt,
+      previewStale: isHandoffPreviewStale({
         generatedParamsSig: generatedPreviewSigRef.current,
         currentParamsSig,
         promptCustomized: promptCustomizedRef.current,
-      })
-    ) {
-      pushErrorNotice({
-        text: t("echoes.handoff.previewStaleError", "摘录参数已变更，请先点击「生成交接预览」更新正文后再提交。"),
-      });
-      focusFormField(`${fieldPrefix}-preview-btn`);
+      }),
+    });
+    if (validationErr) {
+      pushErrorNotice({ text: validationErr.text }, Boolean(validationErr.allowSwitchHandoff));
+      focusFormField(`${fieldPrefix}-${validationErr.fieldSuffix}`);
       return;
     }
 
@@ -602,29 +533,9 @@ export function HandoffDrawer({
     }
   };
 
-  const drawerTitle =
-    mode === "relay"
-      ? t("echoes.handoff.titleRelay", "转入多身份工作台续聊")
-      : mode === "handoff"
-        ? t("echoes.handoff.titleHandoff", "跨身份交接开新会话")
-        : mode === "continue-native"
-          ? t("echoes.handoff.titleContinueNative", "延续外部原生会话（{engine}）", { engine: engineLabel })
-          : t("echoes.handoff.titleContinueStandalone", "延续独立会话");
-  const drawerEyebrow =
-    mode === "relay"
-      ? t("echoes.handoff.eyebrowRelay", "多身份接力工作台 · 预载历史上下文")
-      : mode === "handoff"
-        ? t("echoes.handoff.eyebrowHandoff", "跨身份交接 · 预览后启动")
-        : mode === "continue-native"
-          ? t("echoes.handoff.eyebrowContinueNative", "接管同引擎原生会话")
-          : t("echoes.handoff.eyebrowContinueStandalone", "续接原独立记录");
-
-  const defaultTitle = item.title
-    ? (mode === "relay"
-        ? item.title
-        : t("echoes.handoff.defaultTitlePrefix", "交接：{title}", { title: item.title })
-      ).slice(0, 120)
-    : "";
+  const { title: drawerTitle, eyebrow: drawerEyebrow, submitLabel } = getHandoffDrawerCopy(mode, engineLabel);
+  const defaultTitle = deriveHandoffDefaultTitle(item, mode, catalog);
+  const relaySubmitDisabled = mode === "relay" && !workspaceId;
   const hasDraft = Boolean(
     note.trim() ||
       prompt.trim() ||
@@ -647,14 +558,19 @@ export function HandoffDrawer({
           <Button size="small" disabled={submitBusy} onClick={onClose}>
             {t("echoes.enqueue.cancel", "取消")}
           </Button>
-          <Button size="small" variant="primary" busy={submitBusy} onClick={() => void handleSubmit()}>
-            {mode === "relay"
-              ? t("echoes.handoff.submitRelay", "转入工作台并续聊")
-              : mode === "handoff"
-                ? t("echoes.handoff.submitHandoff", "确认交接并开新会话")
-                : mode === "continue-standalone"
-                  ? t("echoes.handoff.submitStandalone", "发送续接消息")
-                  : t("echoes.handoff.submitNative", "确认延续")}
+          <Button
+            size="small"
+            variant="primary"
+            busy={submitBusy}
+            disabled={relaySubmitDisabled}
+            title={
+              relaySubmitDisabled
+                ? t("echoes.handoff.workspaceRequiredShort", "请先选择一个已登记的工作区。")
+                : undefined
+            }
+            onClick={() => void handleSubmit()}
+          >
+            {submitLabel}
           </Button>
         </>
       }
@@ -708,35 +624,39 @@ export function HandoffDrawer({
                   : undefined
               }
             >
-              {workspaceOptions.length > 0 || catalogLoading ? (
-                <WorkspaceSelect
-                  id={`${fieldPrefix}-workspace`}
-                  aria-label={t("echoes.handoff.workspaceLabel", "目标工作区")}
-                  options={workspaceOptions}
-                  allWorkspaces={allWorkspaceOptions}
-                  value={workspaceId}
-                  loading={catalogLoading}
-                  loadingText={t("echoes.handoff.workspaceLoading", "正在读取工作区…")}
-                  placeholder={t("echoes.handoff.workspacePlaceholder", "请选择独立工作区")}
-                  emptyHint={t(
-                    "echoes.handoff.workspaceEmptyHint",
-                    "暂无可用独立工作区（已绑定项目组的工作区不可用于多身份接力），请先新建独立工作区。",
-                  )}
-                  onChange={(nextId) => {
-                    setInlineFeedback(null);
-                    setWorkspaceId(nextId);
-                    if (nextId) recordRecentWorkspace(nextId);
-                  }}
-                />
-              ) : (
-                <Notice
-                  tone="warn"
-                  text={t(
-                    "echoes.handoff.workspaceEmptyNotice",
-                    "暂无可用独立工作区（已绑定项目组的工作区不可用于多身份接力），请先在「工作区」或「多身份工作台」新建独立工作区。",
-                  )}
-                />
-              )}
+              <WorkspaceSelect
+                id={`${fieldPrefix}-workspace`}
+                actionRef={workspaceSelectRef}
+                aria-label={t("echoes.handoff.workspaceLabel", "目标工作区")}
+                options={workspaceOptions}
+                allWorkspaces={allWorkspaceOptions}
+                value={workspaceId}
+                loading={catalogLoading}
+                loadingText={t("echoes.handoff.workspaceLoading", "正在读取工作区…")}
+                placeholder={t("echoes.handoff.workspacePlaceholder", "请选择独立工作区")}
+                emptyHint={t(
+                  "echoes.handoff.workspaceEmptyHint",
+                  "暂无可用独立工作区（已绑定项目组的工作区不可用于多身份接力），请先新建独立工作区。",
+                )}
+                initialCreateRootPath={item.cwd || undefined}
+                onCreateWorkspace={handleInlineCreateWorkspace}
+                onInspectTargets={onInspectTargets}
+                onUnarchiveWorkspace={handleInlineUnarchiveWorkspace}
+                duplicateUnavailableHint={(existing) =>
+                  existing.hasGroup
+                    ? t(
+                        "echoes.handoff.workspaceBoundDup",
+                        "工作区「{name}」已绑定项目组，请改选或新建独立工作区。",
+                        { name: existing.groupName ?? existing.name },
+                      )
+                    : null
+                }
+                onChange={(nextId) => {
+                  setInlineFeedback(null);
+                  setWorkspaceId(nextId);
+                  if (nextId) recordRecentWorkspace(nextId);
+                }}
+              />
             </Field>
             <Field
               label={t("echoes.handoff.initialTargetLabel", "初始身份 / AI 引擎（可选）")}
@@ -780,7 +700,7 @@ export function HandoffDrawer({
                   className="sp-input"
                   value={title}
                   maxLength={120}
-                  placeholder={item.title || t("echoes.handoff.relayTitlePh", "历史会话转入")}
+                  placeholder={recordLabel || t("echoes.handoff.relayTitlePh", "历史会话转入")}
                   onChange={(e) => setTitle(e.target.value)}
                 />
               </Field>

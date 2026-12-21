@@ -267,3 +267,68 @@ export function resolveAssistantSpeakerLabel(
   const fallback = clean(options.fallback) || "助手";
   return resolveAssistantRoleLabel(item, catalog, options) ?? fallback;
 }
+
+const BARE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SESSION_SUMMARY_MAX_CHARS = 80;
+
+export function isBareUuidString(value?: string | null): boolean {
+  return Boolean(value && BARE_UUID_RE.test(value.trim()));
+}
+
+/**
+ * Extracts a concise single-line first-sentence summary from message text or snippet.
+ */
+export function extractFirstSentenceSummary(raw?: string | null, maxChars = SESSION_SUMMARY_MAX_CHARS): string {
+  if (!raw) return "";
+  const firstNonEmptyLine = raw
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^[\s>#*\-•]+/, "").trim())
+    .find((line) => line.length > 0 && !isBareUuidString(line));
+  if (!firstNonEmptyLine) return "";
+  const compact = firstNonEmptyLine.replace(/\s+/g, " ").trim();
+  const sentenceEnd = compact.search(/[。！？!?](?:\s|$)/);
+  const candidate =
+    sentenceEnd >= 4 && sentenceEnd < maxChars
+      ? compact.slice(0, sentenceEnd + 1)
+      : compact;
+  const chars = Array.from(candidate);
+  if (chars.length <= maxChars) return candidate;
+  return `${chars.slice(0, Math.max(1, maxChars - 1)).join("").trimEnd()}…`;
+}
+
+/**
+ * Resolves a human-readable session title, preferring non-UUID title -> first-sentence summary
+ * from snippet/note/first user message -> concise `{engine} · {shortId}` fallback.
+ */
+export function resolveSessionSummaryTitle(
+  item: {
+    title?: string;
+    snippet?: string;
+    note?: string;
+    nativeSessionId?: string;
+    echoKey?: string;
+    targetId?: string;
+    harnessId?: string;
+  },
+  catalog?: SpeakerCatalogInput,
+  firstUserText?: string,
+): string {
+  const rawTitle = clean(item.title);
+  if (rawTitle && !isBareUuidString(rawTitle)) return rawTitle;
+  const fromUser = extractFirstSentenceSummary(firstUserText);
+  if (fromUser) return fromUser;
+  const fromSnippet = extractFirstSentenceSummary(item.snippet);
+  if (fromSnippet) return fromSnippet;
+  const fromNote = extractFirstSentenceSummary(item.note);
+  if (fromNote) return fromNote;
+  const engine = resolveEngineDisplayName(
+    { harnessKeys: [item.harnessId], targetId: item.targetId },
+    catalog,
+  );
+  const rawId = clean(item.nativeSessionId) || clean(item.echoKey);
+  if (engine && rawId) {
+    const shortId = isBareUuidString(rawId) ? rawId.slice(0, 8) : rawId.slice(0, 12);
+    return `${engine} · ${shortId}`;
+  }
+  return rawTitle || rawId;
+}

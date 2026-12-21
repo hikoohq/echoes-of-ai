@@ -5,9 +5,12 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   buildHandoffPreviewParamsSig,
+  extractFirstSentenceSummary,
+  isBareUuidString,
   isHandoffPreviewStale,
   parseHandoffMaxTurns,
   reconcileHandoffPreviewResponse,
+  resolveSessionSummaryTitle,
 } from "./session-display.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -178,5 +181,31 @@ describe("Wave 1 echoes-of-ai polish regressions (#35, #48, #71, #17, #79)", () 
         .replace(/^\s*\/\/.*$/gm, "");
       assert.doesNotMatch(stripped, legacyRe, `${rel} must not contain legacy brand names`);
     }
+  });
+
+  it("extracts readable first-sentence titles instead of bare UUIDs and keeps HandoffDrawer layout/title/create wiring clean", () => {
+    const uuid = "3f2504e0-4f89-11d3-9a0c-0305e82c3301";
+    assert.equal(isBareUuidString(uuid), true);
+    assert.equal(isBareUuidString("Fix login bug"), false);
+    assert.equal(
+      extractFirstSentenceSummary("  # 修复工作区文件保存冲突。\n更多细节"),
+      "修复工作区文件保存冲突。",
+    );
+    assert.equal(
+      resolveSessionSummaryTitle(
+        { title: uuid, snippet: "定位弹窗滚动遮挡问题\n第二行", nativeSessionId: uuid, targetId: "codex-cli" },
+      ),
+      "定位弹窗滚动遮挡问题",
+    );
+    assert.equal(
+      resolveSessionSummaryTitle({ nativeSessionId: uuid, targetId: "codex-cli" }),
+      "Codex · 3f2504e0",
+    );
+
+    const indexHtml = readFileSync(join(repoRoot, "ui", "index.html"), "utf8");
+    assert.match(indexHtml, /<title>历史会话 · History<\/title>/);
+
+    const styles = readFileSync(join(repoRoot, "ui", "src", "styles.css"), "utf8");
+    assert.match(styles, /\.echoes-drawer-form\s*\{[\s\S]*flex-direction:\s*column;[\s\S]*padding-bottom:/);
   });
 });

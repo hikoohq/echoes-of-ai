@@ -35,6 +35,7 @@ import {
   type EchoHistoryResponse,
   type EchoSessionItem,
 } from "../echoes-types.js";
+import { resolveEchoSessionTitle } from "../echoes-session-display.js";
 import { t } from "../i18n.js";
 
 export type SessionDetailSubTab = "transcript" | "meta";
@@ -119,7 +120,7 @@ export const SessionDetailPane = memo(function SessionDetailPane({
   const [savingMeta, setSavingMeta] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 
-  const title = item.title?.trim() || item.nativeSessionId || item.echoKey;
+  const title = resolveEchoSessionTitle(item, catalog);
   const noteChanged = metaDraft.draft.note.trim() !== metaDraft.baseline.note.trim();
   const tagsChanged = !deepEqualSlice(metaDraft.draft.tags, metaDraft.baseline.tags);
   const metaDirty = metaDraft.dirty;

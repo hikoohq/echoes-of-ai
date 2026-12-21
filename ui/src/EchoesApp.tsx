@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isHistorianFeatureEnabled } from "@hikoo-core/ai-law-contracts";
+import { isHistorianFeatureEnabled, type WorkspaceInspectTargetsResult, type WorkspaceTargetMode } from "@hikoo-core/ai-law-contracts";
 import { tr } from "@hikoo-core/ai-weaver-ui";
 import {
   Button,
@@ -43,6 +43,8 @@ import {
   type KnowledgeTier,
   type ListDetailMode,
   type PaperTabItem,
+  type WorkspaceQuickCreateInput,
+  type WorkspaceQuickCreateResult,
 } from "@hikoo-core/ai-weaver-ui/react";
 import { CliWorkbench } from "@hikoo-core/ai-weaver-ui/terminal";
 import { EmbeddedDistillDrawer } from "./components/EmbeddedDistillDrawer.js";
@@ -57,10 +59,8 @@ import {
   itemFromSearchHit,
   mergeHistoryPage,
   shortTime,
-  sourceLabel,
   type EchoCatalogResponse,
   type EchoContinueResponse,
-  type EchoEnrichedIdentity,
   type EchoEnrichedWorkspace,
   type EchoHandoffToRelayResponse,
   type EchoHistorianConfigResponse,
@@ -78,10 +78,20 @@ import {
   type EchoWarning,
   type EchoesTabId,
   type HandoffPreviewResponse,
-  type NoticeMessage,
   type ShellFocusPayload,
   type SourceKind,
 } from "./echoes-types.js";
+import {
+  buildDistillIdentityOptions,
+  buildDistillSourcesPayload,
+  buildEmbeddedDistillTiers,
+  buildPickerSessionItems,
+  consumeSelfToken,
+  formatSyncScopeToast,
+  markSelfToken,
+  resolveEchoSessionTitle,
+  sessionScopeKey,
+} from "./echoes-session-display.js";
 import { t } from "./i18n.js";
 
 const DEFAULT_SOURCES: EchoSourcesConfig = {
@@ -100,7 +110,6 @@ const DEFAULT_SOURCES_STATUS: EchoSourcesStatusResponse = {
 };
 const DEFAULT_CATALOG: EchoCatalogResponse = { workspaces: [], harnesses: [], identities: [] };
 const MAX_DISTILL_SESSIONS = 20;
-const SELF_EVENT_TTL_MS = 1500;
 const REFRESH_COALESCE_MS = 80;
 const RELEVANT_OPENDATA_KINDS = new Set(["workspace", "identity", "harness"]);
 const ECHOES_TABS_ALL: readonly EchoesTabId[] = [
@@ -141,39 +150,6 @@ type OpenDataChangedPayload = {
   resourceKind?: string;
   id?: string;
 };
-
-function markSelfToken(map: Map<string, number[]>, key: string): void {
-  const now = Date.now();
-  const list = (map.get(key) ?? []).filter((exp) => exp > now);
-  list.push(now + SELF_EVENT_TTL_MS);
-  map.set(key, list);
-}
-
-function consumeSelfToken(map: Map<string, number[]>, key: string): boolean {
-  const now = Date.now();
-  const list = (map.get(key) ?? []).filter((exp) => exp > now);
-  if (list.length === 0) {
-    map.delete(key);
-    return false;
-  }
-  list.shift();
-  if (list.length === 0) map.delete(key);
-  else map.set(key, list);
-  return true;
-}
-
-function repoDisplayName(repo: { id: string; name?: string; path?: string }): string {
-  const named = repo.name?.trim();
-  if (named) return named;
-  const segment = repo.path?.replace(/[\\/]+$/, "").split(/[\\/]/).pop()?.trim();
-  return segment || repo.id;
-}
-
-function sessionScopeKey(targets: readonly EchoSessionItem[]): string {
-  return [...new Set(targets.map((item) => `${item.workspaceId ?? ""}|${item.memberId ?? ""}|${item.echoKey}`))]
-    .sort()
-    .join("\u0000");
-}
 
 export function EchoesApp() {
   const historianEnabled = isHistorianFeatureEnabled();
@@ -981,48 +957,7 @@ export function EchoesApp() {
           ...(params.force ? { force: true } : {}),
         });
         if (startMutationRev === indexMutationRevRef.current) {
-          const partialWarnings = (res.warnings ?? []).filter((w) => w.code === "INDEX_SYNC_PARTIAL");
-          const otherWarnings = (res.warnings ?? []).filter((w) => w.code !== "INDEX_SYNC_PARTIAL");
-          const failedCount = res.failed || partialWarnings.length;
-          if (failedCount > 0) {
-            const titles = partialWarnings
-              .map((w) =>
-                w.sessionTitle?.trim() ||
-                w.message
-                  .replace(/^同步\s+/, "")
-                  .replace(/\s*失败.*$/, "")
-                  .replace(/^「|」暂时读不到正文$/g, "")
-                  .trim(),
-              )
-              .filter(Boolean);
-            const sep = locale === "en" ? ", " : "、";
-            const preview = titles.slice(0, 3).join(sep);
-            const sample = preview
-              ? failedCount > 3
-                ? t("echoes.sync.partialSampleMore", "（如：{preview} 等 {failed} 条）", { preview, failed: failedCount })
-                : t("echoes.sync.partialSample", "（如：{preview}）", { preview })
-              : "";
-            const msg = t(
-              "echoes.sync.partial",
-              "已更新 {synced} 条会话的搜索索引，另有 {failed} 条会话暂时读不到{sample}，暂无法被搜索到。请确认这些会话在原应用中仍存在且有读取权限后，再点同步。",
-              { synced: res.synced, failed: failedCount, sample },
-            );
-            toast.push({ tone: "error", text: msg, durationMs: 8000 });
-          } else if (otherWarnings.length > 0) {
-            const msg = t("echoes.sync.warning", "已更新 {synced} 条会话的搜索索引（{message}）。", {
-              synced: res.synced,
-              message: otherWarnings[0].message,
-            });
-            toast.push({ tone: "warn", text: msg });
-          } else {
-            const msg = res.skipped
-              ? t("echoes.sync.doneSkipped", "已更新 {synced} 条会话的搜索索引，跳过 {skipped} 条。", {
-                  synced: res.synced,
-                  skipped: res.skipped,
-                })
-              : t("echoes.sync.done", "已更新 {synced} 条会话的搜索索引。", { synced: res.synced });
-            toast.push({ tone: "ok", text: msg, sound: "knock" });
-          }
+          toast.push(formatSyncScopeToast(res, locale));
         }
         void loadSourcesStatus();
         void loadList();
@@ -1090,7 +1025,7 @@ export function EchoesApp() {
         toast.push({
           tone: "warn",
           title: t("echoes.continue.workspaceTitle", "成员会话需走跨身份交接"),
-          text: t("echoes.continue.workspaceText", "项目组成员会话不支持在回响中直接续接，请点击「跨身份交接…」开新会话，或在如AI所书中继续。"),
+          text: t("echoes.continue.workspaceText", "项目组成员会话不支持在历史会话中直接续接，请点击「跨身份交接…」开新会话，或在群聊工作台中继续。"),
           action: {
             label: t("echoes.continue.handoffAction", "跨身份交接"),
             onClick: () => setHandoffModal({ open: true, mode: "handoff", item }),
@@ -1229,19 +1164,8 @@ export function EchoesApp() {
   }, [distillTargets, items, pickerSessions]);
 
   const pickerItems = useMemo<HistorianSessionPickerItem[]>(
-    () =>
-      pickerPool.map((item) => ({
-        id: item.echoKey,
-        title: item.title?.trim() || item.nativeSessionId || item.echoKey,
-        sourceKind: item.sourceKind,
-        sourceLabel: sourceLabel(item.sourceKind),
-        workspaceId: item.workspaceId,
-        workspaceName: item.workspaceName,
-        targetId: item.targetId,
-        updatedAt: item.updatedAt ?? item.createdAt,
-        subtitle: item.note || item.snippet || item.cwd,
-      })),
-    [locale, pickerPool],
+    () => buildPickerSessionItems(pickerPool, catalog),
+    [catalog, locale, pickerPool],
   );
 
   const selectedDistillIds = useMemo(
@@ -1285,23 +1209,10 @@ export function EchoesApp() {
     resetDistillJobIfScopeChanged([]);
   }, [resetDistillJobIfScopeChanged]);
 
-  const distillIdentities = useMemo<IdentityOption[]>(() => {
-    const raw = [...(catalog.identities as unknown as EchoEnrichedIdentity[])].sort(
-      (a, b) => Number(Boolean(b.default)) - Number(Boolean(a.default)),
-    );
-    return raw.map((item) => {
-      const ref = item.ref ?? (item.default ? { harness: item.harness } : { identity: item.id });
-      return {
-        id: encodeIdentityKey(ref),
-        name: item.name,
-        harness: item.harness,
-        avatar: item.avatar,
-        description: item.description?.trim() || (item.default ? "直接使用本机原生配置，无需新建身份" : undefined),
-        model: item.model,
-        userTags: item.userTags,
-      };
-    });
-  }, [catalog.identities]);
+  const distillIdentities = useMemo<IdentityOption[]>(
+    () => buildDistillIdentityOptions(catalog.identities),
+    [catalog.identities],
+  );
 
   const configuredDefaultIdentityKey = useMemo(
     () =>
@@ -1338,33 +1249,10 @@ export function EchoesApp() {
     [locale],
   );
 
-  const embeddedDistillTiers = useMemo<HistorianTierOption[]>(() => {
-    const out: HistorianTierOption[] = [
-      {
-        tier: "global",
-        label: t("echoes.historian.l1Label", "全局知识库 (L1)"),
-        pathPrefix: "~/.hikoo/knowledge",
-      },
-    ];
-    if (sharedDistillWorkspace) {
-      out.push({
-        tier: "workspace",
-        label: `${t("echoes.historian.l3Label", "工作区纪要 (L3)")} · ${sharedDistillWorkspace.name}`,
-        pathPrefix: ".hikoo/chronicle",
-      });
-      const effectiveCfg = historianConfig?.effective?.config ?? historianConfig?.global;
-      const customRepoDocs = effectiveCfg?.repoDocsRelPath?.trim();
-      for (const repo of sharedDistillWorkspace.repos ?? []) {
-        out.push({
-          tier: "repo",
-          repoId: repo.id,
-          label: `${t("echoes.historian.l2Label", "仓库知识 (L2)")} · ${repoDisplayName(repo)}`,
-          pathPrefix: customRepoDocs ? `${repo.id}/${customRepoDocs}` : `.hikoo/repo-knowledge/${repo.id}`,
-        });
-      }
-    }
-    return out;
-  }, [historianConfig, locale, sharedDistillWorkspace]);
+  const embeddedDistillTiers = useMemo<HistorianTierOption[]>(
+    () => buildEmbeddedDistillTiers(sharedDistillWorkspace, historianConfig),
+    [historianConfig, locale, sharedDistillWorkspace],
+  );
 
   const handleSaveStandaloneDefaultIdentity = useCallback(async () => {
     if (!bridge || savingDefaultIdentity || !defaultIdentityDraft.dirty) return;
@@ -1424,18 +1312,7 @@ export function EchoesApp() {
     }) => {
       if (!bridge) throw new Error("UI bridge unavailable.");
       const echoKeys = distillTargets.map((item) => item.echoKey);
-      const sources = distillTargets.map((item) => ({
-        echoKey: item.echoKey,
-        ...(item.workspaceId ? { workspaceId: item.workspaceId } : {}),
-        ...(item.memberId ? { memberId: item.memberId } : {}),
-        ...(item.recordId ? { recordId: item.recordId } : {}),
-        ...(item.targetId ? { targetId: item.targetId } : {}),
-        ...(item.nativeSessionId ? { nativeSessionId: item.nativeSessionId } : {}),
-        ...(item.harnessId ? { harnessId: item.harnessId } : {}),
-        ...(item.cwd ? { cwd: item.cwd } : {}),
-        ...(item.title ? { title: item.title } : {}),
-        ...(item.createdAt ? { createdAt: item.createdAt } : {}),
-      }));
+      const sources = buildDistillSourcesPayload(distillTargets);
       const started = await bridge.invoke<HistorianJobStarted>("echoes.historian.enqueue", {
         echoKeys,
         sources,
@@ -1477,12 +1354,12 @@ export function EchoesApp() {
       distillTargets.map((item) => ({
         id: item.echoKey,
         kind: "session",
-        title: item.title?.trim() || item.nativeSessionId || item.echoKey,
+        title: resolveEchoSessionTitle(item, catalog),
         provider: item.targetId,
         workspaceId: item.workspaceId,
         createdAt: item.updatedAt ?? item.createdAt,
       })),
-    [distillTargets],
+    [catalog, distillTargets],
   );
 
   const handleDistillItems = useCallback(
@@ -1524,18 +1401,7 @@ export function EchoesApp() {
     async (params: HistorianDistillRunParams): Promise<HistorianJobStarted> => {
       if (!bridge) throw new Error("UI bridge unavailable.");
       const echoKeys = distillTargets.map((item) => item.echoKey);
-      const sources = distillTargets.map((item) => ({
-        echoKey: item.echoKey,
-        ...(item.workspaceId ? { workspaceId: item.workspaceId } : {}),
-        ...(item.memberId ? { memberId: item.memberId } : {}),
-        ...(item.recordId ? { recordId: item.recordId } : {}),
-        ...(item.targetId ? { targetId: item.targetId } : {}),
-        ...(item.nativeSessionId ? { nativeSessionId: item.nativeSessionId } : {}),
-        ...(item.harnessId ? { harnessId: item.harnessId } : {}),
-        ...(item.cwd ? { cwd: item.cwd } : {}),
-        ...(item.title ? { title: item.title } : {}),
-        ...(item.createdAt ? { createdAt: item.createdAt } : {}),
-      }));
+      const sources = buildDistillSourcesPayload(distillTargets);
       const ref = decodeIdentityKey(params.identityId);
       if (!ref) throw new Error("请先选择用于执行知识提炼的身份。");
       activeDistillScopeRef.current = sessionScopeKey(distillTargets);
@@ -2201,11 +2067,43 @@ export function EchoesApp() {
             const summary = `${base}，正在跳转多身份工作台。`;
             toast.push({ tone: "ok", title: "已转入多身份工作台续聊", text: summary, sound: "stamp" });
           } catch {
-            const guidance = `${base}。当前为独立窗口，请切回主窗「如AI所书 → 多身份工作台」打开继续对话。`;
+            const guidance = `${base}。当前为独立窗口，请切回主窗「聊天 → 多身份工作台」打开继续对话。`;
             toast.push({ tone: "ok", title: "接力线程已创建，请在主窗打开", text: guidance, sound: "stamp" });
           }
           return res;
         }}
+        onCreateWorkspace={
+          bridge && (catalog as EchoCatalogResponse & { relayAvailable?: boolean }).relayAvailable
+            ? async (input: WorkspaceQuickCreateInput): Promise<WorkspaceQuickCreateResult> => {
+                const created = await bridge.invoke<WorkspaceQuickCreateResult>("echoes.workspaces.quickCreate", {
+                  name: input.name,
+                  ...(input.rootPath?.trim() ? { rootPath: input.rootPath.trim() } : {}),
+                  ...(input.id ? { id: input.id } : {}),
+                  ...(input.targets?.length
+                    ? { targets: input.targets, ...(input.targetMode ? { targetMode: input.targetMode } : {}) }
+                    : {}),
+                  ...(input.storageParentDir?.trim() ? { storageParentDir: input.storageParentDir.trim() } : {}),
+                  ...(input.tags?.length ? { tags: input.tags } : {}),
+                });
+                void loadCatalog();
+                return created;
+              }
+            : undefined
+        }
+        onInspectTargets={
+          bridge && (catalog as EchoCatalogResponse & { relayAvailable?: boolean }).relayAvailable
+            ? (input: { paths: string[]; mode: WorkspaceTargetMode; storageParentDir?: string }) =>
+                bridge.invoke<WorkspaceInspectTargetsResult>("echoes.workspaces.inspectTargets", input)
+            : undefined
+        }
+        onUnarchiveWorkspace={
+          bridge && (catalog as EchoCatalogResponse & { relayAvailable?: boolean }).relayAvailable
+            ? async (workspaceId: string) => {
+                await bridge.invoke("echoes.workspaces.setArchived", { workspaceId, archived: false });
+                void loadCatalog();
+              }
+            : undefined
+        }
       />
 
       {historianEnabled && (surface === "embedded" ? (
