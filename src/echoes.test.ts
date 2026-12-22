@@ -96,21 +96,31 @@ async function fixture(t: TestContext, records: SessionRecordSummary[], handle?:
   return { home, dataDir, requests, call, events, hostEvents, dispose: () => plugin.dispose?.() };
 }
 
-test("communication tool input is indexed as searchable conversation text", async (t) => {
+test("an unchanged legacy history is indexed once with searchable communication text", async (t) => {
   const messages: HarnessMessage[] = [{ id: "reply", role: "assistant", parts: [
     { type: "tool", name: "mcp__hikoo-group-chat__send_message", input: JSON.stringify({ text: "活动结束请归还救生衣。", token: "unrelated-token" }) },
     { type: "tool", name: "bash", input: "ignore-command-output" },
   ] }];
   assert.match(extractPlainText(messages).text, /归还救生衣/);
   assert.doesNotMatch(extractPlainText(messages).text, /unrelated-token|ignore-command-output/);
-  const f = await fixture(t, [WORKSPACE], method => {
+  const record = { ...WORKSPACE, updatedAt: "2026-10-04T12:00:00Z" };
+  const f = await indexingFixture(t, [record], {}, method => {
     if (method === "harness.listAdapters") return [];
     assert.equal(method, "sessions.history");
     return { messages, source: "offline", truncated: false, nodeId: "local" };
   });
-  await f.call("index.sync");
+  await mkdir(f.dataDir, { recursive: true });
+  await writeFile(join(f.dataDir, "index.json"), JSON.stringify({ specVersion: "1", entries: {
+    "rec:r-a": { ...record, echoKey: "rec:r-a", indexedAt: record.updatedAt, text: "send_message", snippet: "send_message" },
+  } }));
+  assert.equal((await f.call<EchoSearchResponse>("search", { query: "归还救生衣" })).hits.length, 0);
+  const changes = observeIndex(f);
+  scan(f);
+  await waitFor(() => changes.some(({ indexState }) => !indexState.running && indexState.synced === 1), "legacy index rebuilt automatically");
   const result = await f.call<EchoSearchResponse>("search", { query: "归还救生衣" });
   assert.deepEqual(result.hits.map(hit => [hit.echoKey, hit.matchField]), [["rec:r-a", "content"]]);
+  assert.equal((await f.call<{ skipped: number }>("index.sync")).skipped, 1);
+  assert.equal(f.requests.filter(request => request.method === "sessions.history").length, 1);
 });
 
 test("I-5 scoped context and search enforce workspace and caller authority", async (t) => {

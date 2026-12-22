@@ -11,7 +11,7 @@ import {
 import { readCatalog, readGroup, readUserTagsFile, readWorkspaceFile, resolveResourceUserTags, resolveWorkspaceArchived, type Harness, type WorkspaceEntry } from "@hikoo-core/ai-scroll-spec";
 import type { z } from "@hikoo-core/ai-tide-core";
 import { EchoesAutoIndexer, type EchoesAutoIndexerContext } from "./auto-indexer.js";
-import { extractPlainText, isRecordEnabled, matchesTagFilter, rankSearchHits } from "./search.js";
+import { extractPlainText, INDEX_TEXT_VERSION, isRecordEnabled, matchesTagFilter, rankSearchHits } from "./search.js";
 import { groupSessionGenerations } from "./session-generations.js";
 import { compareIndexRetention, sessionMeta, type EchoesStore } from "./store.js";
 import {
@@ -505,6 +505,7 @@ export class EchoesArchive {
       ...(item.createdAt ? { createdAt: item.createdAt } : {}),
       ...(item.updatedAt ? { updatedAt: item.updatedAt } : {}),
       indexedAt: new Date().toISOString(),
+      textVersion: INDEX_TEXT_VERSION,
       snippet,
       text,
     };

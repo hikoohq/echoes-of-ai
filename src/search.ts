@@ -3,6 +3,8 @@ import { groupSessionGenerations } from "./session-generations.js";
 import { MAX_INDEX_TEXT_CHARS } from "./store.js";
 import { buildEchoKey, type EchoIndexEntry, type EchoMetaEntry, type EchoSearchHit, type EchoSessionItem, type EchoSourcesConfig, type SourceKind } from "./types.js";
 
+export const INDEX_TEXT_VERSION = 2;
+
 export function isRecordEnabled(record: Pick<SessionRecordSummary, "sourceKind" | "workspaceId" | "targetId">, sources: EchoSourcesConfig): boolean {
   if (record.sourceKind === "standalone" || record.sourceKind === "relay") return sources.includeStandalone;
   if (record.sourceKind === "native") {

@@ -202,6 +202,7 @@ export interface EchoIndexEntry {
   createdAt?: string;
   updatedAt?: string;
   indexedAt: string;
+  textVersion?: number;
   snippet: string;
   text: string;
 }

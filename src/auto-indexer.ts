@@ -1,6 +1,7 @@
 import { setImmediate as yieldImmediate, setTimeout as delay } from "node:timers/promises";
 import { failedPrecondition } from "@hikoo-core/ai-law-contracts";
 import type { EchoesArchive } from "./archive.js";
+import { INDEX_TEXT_VERSION } from "./search.js";
 import { compareIndexRetention, MAX_INDEX_ENTRIES } from "./store.js";
 import type { EchoIndexEntry, EchoIndexState, EchoIndexSyncInput, EchoSessionItem, EchoWarning } from "./types.js";
 
@@ -33,7 +34,7 @@ function emptyResult(): IndexSyncResult {
 }
 
 function unchanged(item: EchoSessionItem, previous: EchoIndexEntry | undefined): boolean {
-  if (!previous || previous.sourceKind !== item.sourceKind) return false;
+  if (!previous || previous.sourceKind !== item.sourceKind || previous.textVersion !== INDEX_TEXT_VERSION) return false;
   if (item.updatedAt) return previous.updatedAt === item.updatedAt;
   return !item.active && previous.updatedAt === undefined && previous.createdAt === item.createdAt;
 }
