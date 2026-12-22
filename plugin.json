@@ -3,7 +3,7 @@
   "protocolMajor": 1,
   "id": "hikoo.echoes-of-ai",
   "name": "历史会话 · History",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "kind": "composite",
   "description": "Session history archive, full-text search, continuation, handoff, and workspace-scoped context reads.",
   "platforms": [
