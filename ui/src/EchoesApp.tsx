@@ -559,6 +559,12 @@ export function EchoesApp() {
         knowledgeSeqRef.current += 1;
         knowledgeDirtyRef.current = true;
       }
+      if (historianEnabled && distillOpenRef.current && surfaceRef.current === "standalone") {
+        void loadDistillExistingEntries();
+      }
+    }
+    if (pending.historian && historianEnabled) {
+      void loadHistorianConfig(distillOpenRef.current ? sharedDistillWorkspaceIdRef.current : undefined);
     }
     if (pending.search && filterQueryRef.current.trim()) {
       setSearchRev((r) => {
@@ -567,7 +573,7 @@ export function EchoesApp() {
         return next;
       });
     }
-  }, [loadCatalog, loadKnowledge, loadList, loadSourcesStatus]);
+  }, [historianEnabled, loadCatalog, loadDistillExistingEntries, loadHistorianConfig, loadKnowledge, loadList, loadSourcesStatus]);
 
   const flushScheduledRefreshRef = useRef(flushScheduledRefresh);
   flushScheduledRefreshRef.current = flushScheduledRefresh;
@@ -598,8 +604,9 @@ export function EchoesApp() {
   }, []);
 
   useUiEvent<{ visible?: boolean }>("shell.visibility", (payload) => {
-    shellVisibleRef.current = payload?.visible !== false;
-    refreshSchedulerRef.current?.onVisibilityChange(isPageVisible());
+    const nextShellVisible = payload?.visible !== false;
+    shellVisibleRef.current = nextShellVisible;
+    refreshSchedulerRef.current?.onVisibilityChange(nextShellVisible, nextShellVisible);
   });
 
   const loadHistoryRef = useRef<(echoKey: string, beforeId?: string) => Promise<void>>(async () => undefined);
@@ -690,7 +697,11 @@ export function EchoesApp() {
     }
     if (payload?.historianChanged && !payload.sourcesChanged && !payload.indexChanged && !payload.sessionChanged) {
       if (historianEnabled) {
-        void loadHistorianConfig(distillOpenRef.current ? sharedDistillWorkspaceIdRef.current : undefined);
+        if (!isPageVisible()) {
+          scheduleRefresh({ historian: true });
+        } else {
+          void loadHistorianConfig(distillOpenRef.current ? sharedDistillWorkspaceIdRef.current : undefined);
+        }
       }
       return;
     }
@@ -726,14 +737,12 @@ export function EchoesApp() {
         !payload.completed,
     );
     const isRunningAutoIndex = isBackgroundIndexRefresh && payload?.indexState?.running === true;
-    const isFinishedAutoIndex = isBackgroundIndexRefresh && payload?.indexState?.running === false;
     scheduleRefresh({
       list: true,
       sources: Boolean(payload?.sourcesChanged || payload?.indexChanged),
       search: true,
       quiet: isBackgroundIndexRefresh,
       ...(isRunningAutoIndex ? { throttleMs: BACKGROUND_INDEX_REFRESH_MS } : {}),
-      ...(isFinishedAutoIndex ? { immediate: true } : {}),
     });
     if (payload?.completed) {
       const sendErr = payload.sendError ?? payload.error;
@@ -818,6 +827,10 @@ export function EchoesApp() {
     const seq = ++searchSeqRef.current;
     const tags = tagsKey ? tagsKey.split("\u0000") : [];
     const timer = window.setTimeout(() => {
+      if (!isPageVisible()) {
+        scheduleRefresh({ search: true, quiet });
+        return;
+      }
       void bridge
         .invoke<EchoSearchResponse>("echoes.search", {
           query: trimmed,
@@ -880,6 +893,10 @@ export function EchoesApp() {
   loadHistoryRef.current = loadHistory;
 
   useUiEvent("throne.reconnected", () => {
+    if (!isPageVisible()) {
+      scheduleRefresh({ catalog: true, list: true, sources: true, knowledge: true, historian: true, search: true, quiet: false });
+      return;
+    }
     reloadAll();
   });
 

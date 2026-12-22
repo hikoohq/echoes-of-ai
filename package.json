@@ -19,9 +19,9 @@
     "build": "tsc -p tsconfig.json && node ./node_modules/@hikoo-core/ai-tide-core/scripts/sync-manifest.mjs && node ./node_modules/@hikoo-core/ai-tide-core/scripts/build-ui.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.ui.json --noEmit",
     "check:boundaries": "node ./node_modules/@hikoo-core/ai-tide-core/scripts/check-boundaries.mjs",
-    "clean": "rm -rf dist",
+    "clean": "rm -rf dist .test-dist",
     "pack:release": "pnpm run build && node ./node_modules/@hikoo-core/ai-tide-core/scripts/pack-release.mjs",
-    "test": "node --test dist/*.test.js",
+    "test": "tsc -p tsconfig.test.json && node --test dist/*.test.js .test-dist/ui/src/*.test.js",
     "verify": "tsc -p tsconfig.json && node ./node_modules/@hikoo-core/ai-tide-core/scripts/check-repo-health.mjs && pnpm run typecheck && pnpm run check:boundaries && pnpm test"
   },
   "engines": {

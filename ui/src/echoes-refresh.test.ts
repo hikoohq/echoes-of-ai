@@ -1,6 +1,6 @@
 import * as assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import {
@@ -81,7 +81,8 @@ describe("F4: echoes selected session detail refresh on metadata change", () => 
 
   it("refreshes the open session detail directly when user clicks the manual list refresh button", () => {
     const here = dirname(fileURLToPath(import.meta.url));
-    const src = readFileSync(resolve(here, "EchoesApp.tsx"), "utf8");
+    const uiSrcDir = existsSync(join(here, "EchoesApp.tsx")) ? here : resolve(here, "../../../ui/src");
+    const src = readFileSync(resolve(uiSrcDir, "EchoesApp.tsx"), "utf8");
     const match = /const handleRefreshList = useCallback\(\(\) => \{[\s\S]*?\}, \[[^\]]+\]\);/.exec(src);
     assert.ok(match, "handleRefreshList callback must exist in EchoesApp.tsx");
     assert.match(match[0], /void loadList\(\)/);
@@ -143,7 +144,7 @@ describe("P6c: echoes background auto-index throttling and hidden-view deferred 
     assert.equal(flushes.length, 0, "must not flush every 250ms batch");
     clock.tick(250);
     assert.equal(flushes.length, 1);
-    assert.deepEqual(flushes[0], { catalog: false, list: true, sources: true, knowledge: false, search: true, quiet: true });
+    assert.deepEqual(flushes[0], { catalog: false, list: true, sources: true, knowledge: false, historian: false, search: true, quiet: true });
 
     // Next batch starts another 1500ms window, then indexState.running=false completion flushes immediately.
     scheduler.schedule({
@@ -213,29 +214,47 @@ describe("P6c: echoes background auto-index throttling and hidden-view deferred 
     visible = true;
     scheduler.onVisibilityChange(true);
     assert.equal(flushes.length, 1);
-    assert.deepEqual(flushes[0], { catalog: true, list: true, sources: true, knowledge: false, search: true, quiet: false });
+    assert.deepEqual(flushes[0], { catalog: true, list: true, sources: true, knowledge: false, historian: false, search: true, quiet: false });
+    assert.equal(scheduler.hasPending(), false);
+
+    // T3-5: Under occluded window (isVisible() stays false), shell.visibility=true force-flushes pending dirty once.
+    visible = false;
+    scheduler.schedule({ catalog: true, list: true, historian: true, quiet: false });
+    assert.equal(scheduler.hasPending(), true);
+    scheduler.onVisibilityChange(true, true);
+    assert.equal(flushes.length, 2);
+    assert.deepEqual(flushes[1], { catalog: true, list: true, sources: false, knowledge: false, historian: true, search: false, quiet: false });
     assert.equal(scheduler.hasPending(), false);
 
     // Hiding while a visible timer is already pending cancels the timer and preserves pending flags until visible again.
+    visible = true;
     scheduler.schedule({ list: true, sources: true, search: true, quiet: true, throttleMs: BACKGROUND_INDEX_REFRESH_MS });
     assert.equal(clock.activeCount(), 1);
     visible = false;
     scheduler.onVisibilityChange(false);
     assert.equal(clock.activeCount(), 0);
     clock.tick(5000);
-    assert.equal(flushes.length, 1);
+    assert.equal(flushes.length, 2);
     visible = true;
     scheduler.onVisibilityChange(true);
-    assert.equal(flushes.length, 2);
+    assert.equal(flushes.length, 3);
   });
 
-  it("wires shell.visibility, document visibilitychange, and auto-index completion flush in EchoesApp.tsx", () => {
+  it("wires shell.visibility, document visibilitychange, T3-7 hidden guards, S-2 search guard, and auto-index completion flush in EchoesApp.tsx", () => {
     const here = dirname(fileURLToPath(import.meta.url));
-    const src = readFileSync(resolve(here, "EchoesApp.tsx"), "utf8");
+    const uiSrcDir = existsSync(join(here, "EchoesApp.tsx")) ? here : resolve(here, "../../../ui/src");
+    const src = readFileSync(resolve(uiSrcDir, "EchoesApp.tsx"), "utf8");
     assert.ok(src.includes('useUiEvent<{ visible?: boolean }>("shell.visibility"'));
     assert.ok(src.includes('document.addEventListener("visibilitychange"'));
     assert.ok(src.includes("BACKGROUND_INDEX_REFRESH_MS"));
     assert.ok(src.includes("payload.indexState.running === false"));
     assert.ok(src.includes("refreshSchedulerRef.current?.flushIfPending()"));
+    assert.ok(src.includes("onVisibilityChange(nextShellVisible, nextShellVisible)"));
+    assert.ok(src.includes("scheduleRefresh({ historian: true })"));
+    assert.ok(src.includes("scheduleRefresh({ search: true, quiet })"));
+    assert.ok(src.includes("if (historianEnabled && distillOpenRef.current && surfaceRef.current === \"standalone\")"));
+    const reconnectIdx = src.indexOf('useUiEvent("throne.reconnected"');
+    assert.ok(reconnectIdx >= 0);
+    assert.ok(src.slice(reconnectIdx, reconnectIdx + 240).includes("if (!isPageVisible())"));
   });
 });

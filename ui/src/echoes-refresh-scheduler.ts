@@ -6,10 +6,10 @@ export type EchoesRefreshFlags = {
   list?: boolean;
   sources?: boolean;
   knowledge?: boolean;
+  historian?: boolean;
   search?: boolean;
   quiet?: boolean;
   throttleMs?: number;
-  immediate?: boolean;
 };
 
 export type EchoesPendingRefresh = {
@@ -17,6 +17,7 @@ export type EchoesPendingRefresh = {
   list: boolean;
   sources: boolean;
   knowledge: boolean;
+  historian: boolean;
   search: boolean;
   quiet: boolean;
 };
@@ -31,18 +32,18 @@ export interface EchoesRefreshSchedulerDeps {
 export interface EchoesRefreshScheduler {
   schedule(flags: EchoesRefreshFlags): void;
   flushIfPending(): boolean;
-  onVisibilityChange(visible: boolean): void;
+  onVisibilityChange(visible: boolean, forceFlush?: boolean): void;
   cancelAndClear(): void;
   dispose(): void;
   hasPending(): boolean;
 }
 
 function emptyPending(): EchoesPendingRefresh {
-  return { catalog: false, list: false, sources: false, knowledge: false, search: false, quiet: true };
+  return { catalog: false, list: false, sources: false, knowledge: false, historian: false, search: false, quiet: true };
 }
 
 function anyPending(pending: EchoesPendingRefresh): boolean {
-  return pending.catalog || pending.list || pending.sources || pending.knowledge || pending.search;
+  return pending.catalog || pending.list || pending.sources || pending.knowledge || pending.historian || pending.search;
 }
 
 export function createEchoesRefreshScheduler(deps: EchoesRefreshSchedulerDeps): EchoesRefreshScheduler {
@@ -76,6 +77,7 @@ export function createEchoesRefreshScheduler(deps: EchoesRefreshSchedulerDeps): 
       if (flags.list) pending.list = true;
       if (flags.sources) pending.sources = true;
       if (flags.knowledge) pending.knowledge = true;
+      if (flags.historian) pending.historian = true;
       if (flags.search) pending.search = true;
       if (!anyPending(pending)) return;
       if (!hadAny) pending.quiet = Boolean(flags.quiet);
@@ -83,10 +85,6 @@ export function createEchoesRefreshScheduler(deps: EchoesRefreshSchedulerDeps): 
 
       if (!deps.isVisible()) {
         stopTimer();
-        return;
-      }
-      if (flags.immediate) {
-        flush();
         return;
       }
       const requestedDelay = flags.throttleMs ?? REFRESH_COALESCE_MS;
@@ -112,12 +110,12 @@ export function createEchoesRefreshScheduler(deps: EchoesRefreshSchedulerDeps): 
       return flush();
     },
 
-    onVisibilityChange(visible: boolean) {
+    onVisibilityChange(visible: boolean, forceFlush = false) {
       if (!visible) {
         stopTimer();
         return;
       }
-      if (deps.isVisible()) {
+      if (forceFlush || deps.isVisible()) {
         flush();
       }
     },
