@@ -95,6 +95,12 @@ import {
   sessionScopeKey,
 } from "./echoes-session-display.js";
 import { t } from "./i18n.js";
+import {
+  BACKGROUND_INDEX_REFRESH_MS,
+  createEchoesRefreshScheduler,
+  type EchoesPendingRefresh,
+  type EchoesRefreshFlags,
+} from "./echoes-refresh-scheduler.js";
 
 const DEFAULT_SOURCES: EchoSourcesConfig = {
   specVersion: "1",
@@ -112,7 +118,6 @@ const DEFAULT_SOURCES_STATUS: EchoSourcesStatusResponse = {
 };
 const DEFAULT_CATALOG: EchoCatalogResponse = { workspaces: [], harnesses: [], identities: [] };
 const MAX_DISTILL_SESSIONS = 20;
-const REFRESH_COALESCE_MS = 80;
 const RELEVANT_OPENDATA_KINDS = new Set(["workspace", "identity", "harness"]);
 const ECHOES_TABS_ALL: readonly EchoesTabId[] = [
   "sessions",
@@ -137,15 +142,6 @@ const STANDALONE_ONLY_ECHOES_TABS = new Set<EchoesTabId>([
 ]);
 
 type ActiveHandoff = { open: boolean; mode: HandoffModalMode; item: EchoSessionItem } | null;
-
-type RefreshFlags = {
-  catalog?: boolean;
-  list?: boolean;
-  sources?: boolean;
-  knowledge?: boolean;
-  search?: boolean;
-  quiet?: boolean;
-};
 
 type OpenDataChangedPayload = {
   kind?: string;
@@ -248,15 +244,11 @@ export function EchoesApp() {
   const knowledgeDirtyRef = useRef(false);
   const selfTagEventsRef = useRef<Map<string, number[]>>(new Map());
   const selfMetaEventsRef = useRef<Map<string, number[]>>(new Map());
-  const pendingRefreshRef = useRef<Required<RefreshFlags>>({
-    catalog: false,
-    list: false,
-    sources: false,
-    knowledge: false,
-    search: false,
-    quiet: true,
-  });
-  const refreshTimerRef = useRef<number | null>(null);
+  const shellVisibleRef = useRef(
+    typeof document === "undefined" || document.documentElement.dataset.spViewHidden !== "true",
+  );
+  const documentHiddenRef = useRef(typeof document !== "undefined" && document.hidden === true);
+  const isPageVisible = () => shellVisibleRef.current && !documentHiddenRef.current;
   const activeDistillScopeRef = useRef<string | null>(null);
   const distillJobsCacheRef = useRef<Map<string, HistorianJobSnapshot>>(new Map());
   const lastPanelFocusRef = useRef<HTMLElement | null>(null);
@@ -550,10 +542,7 @@ export function EchoesApp() {
     }
   }, [distillOpen, historianEnabled, loadDistillExistingEntries, loadHistorianConfig, loadPickerSessions, sharedDistillWorkspace?.id, surface]);
 
-  const flushScheduledRefresh = useCallback(() => {
-    refreshTimerRef.current = null;
-    const pending = pendingRefreshRef.current;
-    pendingRefreshRef.current = { catalog: false, list: false, sources: false, knowledge: false, search: false, quiet: true };
+  const flushScheduledRefresh = useCallback((pending: EchoesPendingRefresh) => {
     const quietOpt = pending.quiet ? { quiet: true } : undefined;
     if (pending.catalog) void loadCatalog();
     if (pending.list) void loadList(quietOpt);
@@ -583,40 +572,40 @@ export function EchoesApp() {
   const flushScheduledRefreshRef = useRef(flushScheduledRefresh);
   flushScheduledRefreshRef.current = flushScheduledRefresh;
 
-  const scheduleRefresh = useCallback((flags: RefreshFlags) => {
-    const pending = pendingRefreshRef.current;
-    const hadAny = pending.catalog || pending.list || pending.sources || pending.knowledge || pending.search;
-    if (flags.catalog) pending.catalog = true;
-    if (flags.list) pending.list = true;
-    if (flags.sources) pending.sources = true;
-    if (flags.knowledge) pending.knowledge = true;
-    if (flags.search) pending.search = true;
-    if (!hadAny) pending.quiet = Boolean(flags.quiet);
-    else if (!flags.quiet) pending.quiet = false;
-    if (refreshTimerRef.current !== null) return;
-    refreshTimerRef.current = window.setTimeout(() => {
-      flushScheduledRefreshRef.current();
-    }, REFRESH_COALESCE_MS);
+  const refreshSchedulerRef = useRef<ReturnType<typeof createEchoesRefreshScheduler> | null>(null);
+  if (!refreshSchedulerRef.current) {
+    refreshSchedulerRef.current = createEchoesRefreshScheduler({
+      isVisible: () => isPageVisible(),
+      onFlush: (pending) => flushScheduledRefreshRef.current(pending),
+    });
+  }
+
+  const scheduleRefresh = useCallback((flags: EchoesRefreshFlags) => {
+    refreshSchedulerRef.current?.schedule(flags);
   }, []);
 
-  useEffect(
-    () => () => {
-      if (refreshTimerRef.current !== null) {
-        window.clearTimeout(refreshTimerRef.current);
-        refreshTimerRef.current = null;
-      }
-    },
-    [],
-  );
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const syncDocumentVisibility = () => {
+      documentHiddenRef.current = document.hidden === true;
+      refreshSchedulerRef.current?.onVisibilityChange(isPageVisible());
+    };
+    document.addEventListener("visibilitychange", syncDocumentVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", syncDocumentVisibility);
+      refreshSchedulerRef.current?.dispose();
+    };
+  }, []);
+
+  useUiEvent<{ visible?: boolean }>("shell.visibility", (payload) => {
+    shellVisibleRef.current = payload?.visible !== false;
+    refreshSchedulerRef.current?.onVisibilityChange(isPageVisible());
+  });
 
   const loadHistoryRef = useRef<(echoKey: string, beforeId?: string) => Promise<void>>(async () => undefined);
 
   const reloadAll = useCallback(() => {
-    if (refreshTimerRef.current !== null) {
-      window.clearTimeout(refreshTimerRef.current);
-      refreshTimerRef.current = null;
-      pendingRefreshRef.current = { catalog: false, list: false, sources: false, knowledge: false, search: false, quiet: true };
-    }
+    refreshSchedulerRef.current?.cancelAndClear();
     void loadCatalog();
     void loadList();
     if (activeTabRef.current === "sources") void loadSourcesStatus();
@@ -685,12 +674,17 @@ export function EchoesApp() {
     }
     if (payload?.knowledgeChanged) {
       if (historianEnabled) {
-        if (activeTabRef.current === "knowledge" && surfaceRef.current === "standalone") void loadKnowledge();
-        else {
+        if (!isPageVisible()) {
+          scheduleRefresh({ knowledge: true });
+        } else if (activeTabRef.current === "knowledge" && surfaceRef.current === "standalone") {
+          void loadKnowledge();
+        } else {
           knowledgeSeqRef.current += 1;
           knowledgeDirtyRef.current = true;
         }
-        if (distillOpenRef.current && surfaceRef.current === "standalone") void loadDistillExistingEntries();
+        if (isPageVisible() && distillOpenRef.current && surfaceRef.current === "standalone") {
+          void loadDistillExistingEntries();
+        }
       }
       return;
     }
@@ -708,6 +702,9 @@ export function EchoesApp() {
       !payload.echoKey &&
       !payload.completed
     ) {
+      if (payload.indexState.running === false) {
+        refreshSchedulerRef.current?.flushIfPending();
+      }
       return;
     }
     if (
@@ -728,11 +725,15 @@ export function EchoesApp() {
         !payload.sessionChanged &&
         !payload.completed,
     );
+    const isRunningAutoIndex = isBackgroundIndexRefresh && payload?.indexState?.running === true;
+    const isFinishedAutoIndex = isBackgroundIndexRefresh && payload?.indexState?.running === false;
     scheduleRefresh({
       list: true,
       sources: Boolean(payload?.sourcesChanged || payload?.indexChanged),
       search: true,
       quiet: isBackgroundIndexRefresh,
+      ...(isRunningAutoIndex ? { throttleMs: BACKGROUND_INDEX_REFRESH_MS } : {}),
+      ...(isFinishedAutoIndex ? { immediate: true } : {}),
     });
     if (payload?.completed) {
       const sendErr = payload.sendError ?? payload.error;

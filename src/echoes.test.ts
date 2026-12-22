@@ -804,12 +804,17 @@ test("startup indexes past the native list limit and search distinguishes live a
 });
 
 test("stable archives above capacity do no history work or refresh on periodic scans", async (t) => {
-  const f = await indexingFixture(t, indexRows(520), { initialDelayMs: 0, intervalMs: 40, batchSize: 50 });
+  const upsert = t.mock.method(EchoesStore.prototype, "upsertIndexEntries");
+  const f = await indexingFixture(t, indexRows(520), { initialDelayMs: 0, intervalMs: 40 });
   const changes = observeIndex(f);
   await waitFor(() => changes.some(({ indexState }) => !indexState.running && indexState.synced === 500), "first retention window indexed");
+  assert.deepEqual(upsert.mock.calls.map(({ arguments: [entries] }) => entries.length), Array(10).fill(50));
+  assert.equal(changes.filter(({ indexChanged }) => indexChanged).length, 10);
+  assert.ok(changes.some(({ indexState, indexChanged }) => indexState.processed === 10 && indexState.synced === 0 && !indexChanged));
   const eventCount = changes.length;
   await waitFor(() => requestCount(f, "sessions.listRecords") >= 3, "a second scan settled and the next poll started");
   assert.equal(requestCount(f, "sessions.history"), 500);
+  assert.equal(upsert.mock.callCount(), 10);
   assert.equal(changes.length, eventCount);
   assert.equal((await f.call<EchoSourcesStatusResponse>("sources.status")).index.totalEntries, 500);
 });
@@ -985,15 +990,15 @@ test("an external sources save invalidates in-flight and queued requests before 
 });
 
 test("archive changes fence stale batches and manual sync can preempt automatic work", async (t) => {
-  await t.test("clear drops the old rerun and a queued manual request", async (sub) => {
+  await t.test("clear drops buffered entries, the old rerun and a queued manual request", async (sub) => {
     const held = pauseRead(sub);
-    const f = await indexingFixture(sub, [SOLO], {}, async () => {
-      await held.pending;
+    const f = await indexingFixture(sub, indexRows(2), { batchSize: 1 }, async (_method, params) => {
+      if (params.recordId === "row-1") await held.pending;
       return { messages: [message("m", "cleared history")] };
     });
     const changes = observeIndex(f);
     scan(f);
-    await waitFor(() => requestCount(f, "sessions.history") === 1, "background history read entered");
+    await waitFor(() => requestCount(f, "sessions.history") === 2, "first automatic batch buffered");
     scan(f);
     const queued = f.call("index.sync", { force: true });
     assert.deepEqual(await f.call("index.clear"), { cleared: 0, remaining: 0 });
@@ -1080,6 +1085,23 @@ test("archive changes fence stale batches and manual sync can preempt automatic 
     await waitFor(() => changes.some(({ indexChanged }) => indexChanged), "first batch committed");
     assert.deepEqual(await f.call("index.sync", { limit: 1 }), { synced: 1, skipped: 1, failed: 0, warnings: [] });
     assert.deepEqual(f.requests.filter(({ method }) => method === "sessions.history").map(({ params }) => params.recordId), ["row-0", "row-1"]);
+  });
+
+  await t.test("manual sync reuses buffered automatic entries", async (sub) => {
+    const held = pauseRead(sub);
+    const f = await indexingFixture(sub, indexRows(3), { batchSize: 1 }, async (_method, params) => {
+      if (params.recordId === "row-1") await held.pending;
+      return { messages: [message("m", String(params.recordId))] };
+    });
+    scan(f);
+    await waitFor(() => requestCount(f, "sessions.history") === 2, "first automatic batch buffered");
+    assert.equal((await f.call<EchoSourcesStatusResponse>("sources.status")).index.totalEntries, 0);
+
+    const manual = f.call("index.sync", { limit: 1 });
+    held.release();
+    assert.deepEqual(await manual, { synced: 1, skipped: 1, failed: 0, warnings: [] });
+    assert.deepEqual(f.requests.filter(({ method }) => method === "sessions.history").map(({ params }) => params.recordId).slice(0, 3),
+      ["row-0", "row-1", "row-1"]);
   });
 });
 

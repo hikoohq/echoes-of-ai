@@ -8,6 +8,12 @@ import {
   shouldRefreshSelectedSessionHistory,
   type EchoHistoryResponse,
 } from "./echoes-types.js";
+import {
+  BACKGROUND_INDEX_REFRESH_MS,
+  REFRESH_COALESCE_MS,
+  createEchoesRefreshScheduler,
+  type EchoesPendingRefresh,
+} from "./echoes-refresh-scheduler.js";
 
 function makeHistory(count: number, startId = 1): EchoHistoryResponse {
   const messages = Array.from({ length: count }, (_, idx) => ({
@@ -81,5 +87,155 @@ describe("F4: echoes selected session detail refresh on metadata change", () => 
     assert.match(match[0], /void loadList\(\)/);
     assert.match(match[0], /selectedKeyRef\.current/);
     assert.match(match[0], /loadHistory\(selectedKeyRef\.current\)/);
+  });
+});
+
+describe("P6c: echoes background auto-index throttling and hidden-view deferred flush", () => {
+  function createFakeClock() {
+    let now = 0;
+    let nextId = 1;
+    const timers = new Map<number, { due: number; fn: () => void }>();
+    return {
+      setTimer(fn: () => void, ms: number) {
+        const id = nextId++;
+        timers.set(id, { due: now + ms, fn });
+        return id as unknown as ReturnType<typeof setTimeout>;
+      },
+      clearTimer(id: ReturnType<typeof setTimeout>) {
+        timers.delete(id as unknown as number);
+      },
+      tick(ms: number) {
+        now += ms;
+        for (;;) {
+          const ready = [...timers.entries()]
+            .filter(([, entry]) => entry.due <= now)
+            .sort((a, b) => a[1].due - b[1].due)[0];
+          if (!ready) break;
+          timers.delete(ready[0]);
+          ready[1].fn();
+        }
+      },
+      activeCount: () => timers.size,
+    };
+  }
+
+  it("throttles continuous running auto-index updates to 1500ms trailing and flushes immediately when auto-index finishes", () => {
+    const clock = createFakeClock();
+    const flushes: EchoesPendingRefresh[] = [];
+    const scheduler = createEchoesRefreshScheduler({
+      isVisible: () => true,
+      onFlush: (pending) => flushes.push(pending),
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+    });
+
+    // 5 consecutive batches arriving every 250ms while auto-index is running coalesce into 1 trailing flush at 1500ms.
+    for (let i = 0; i < 5; i += 1) {
+      scheduler.schedule({
+        list: true,
+        sources: true,
+        search: true,
+        quiet: true,
+        throttleMs: BACKGROUND_INDEX_REFRESH_MS,
+      });
+      clock.tick(250);
+    }
+    assert.equal(flushes.length, 0, "must not flush every 250ms batch");
+    clock.tick(250);
+    assert.equal(flushes.length, 1);
+    assert.deepEqual(flushes[0], { catalog: false, list: true, sources: true, knowledge: false, search: true, quiet: true });
+
+    // Next batch starts another 1500ms window, then indexState.running=false completion flushes immediately.
+    scheduler.schedule({
+      list: true,
+      sources: true,
+      search: true,
+      quiet: true,
+      throttleMs: BACKGROUND_INDEX_REFRESH_MS,
+    });
+    clock.tick(100);
+    assert.equal(flushes.length, 1);
+    assert.equal(scheduler.flushIfPending(), true);
+    assert.equal(flushes.length, 2);
+    assert.equal(clock.activeCount(), 0);
+
+    // Urgent non-background refresh preempts a pending 1500ms background window to 80ms and upgrades quiet=false.
+    scheduler.schedule({
+      list: true,
+      sources: true,
+      search: true,
+      quiet: true,
+      throttleMs: BACKGROUND_INDEX_REFRESH_MS,
+    });
+    scheduler.schedule({ catalog: true, list: true, quiet: false });
+    clock.tick(REFRESH_COALESCE_MS - 1);
+    assert.equal(flushes.length, 2);
+    clock.tick(1);
+    assert.equal(flushes.length, 3);
+    assert.equal(flushes[2]?.catalog, true);
+    assert.equal(flushes[2]?.quiet, false);
+  });
+
+  it("defers all refreshes while hidden and coalesces them into one flush on returning visible, with 0 flushes when clean", () => {
+    const clock = createFakeClock();
+    const flushes: EchoesPendingRefresh[] = [];
+    let visible = false;
+    const scheduler = createEchoesRefreshScheduler({
+      isVisible: () => visible,
+      onFlush: (pending) => flushes.push(pending),
+      setTimer: clock.setTimer,
+      clearTimer: clock.clearTimer,
+    });
+
+    // Returning visible with no dirty events fires 0 refreshes.
+    visible = true;
+    scheduler.onVisibilityChange(true);
+    assert.equal(flushes.length, 0);
+
+    // Hide page; background opendata + echoes.changed events accumulate with 0 timers / 0 flushes.
+    visible = false;
+    scheduler.onVisibilityChange(false);
+    scheduler.schedule({ catalog: true, list: true, sources: true, search: true, quiet: false });
+    scheduler.schedule({
+      list: true,
+      sources: true,
+      search: true,
+      quiet: true,
+      throttleMs: BACKGROUND_INDEX_REFRESH_MS,
+    });
+    assert.equal(scheduler.flushIfPending(), false);
+    clock.tick(5000);
+    assert.equal(flushes.length, 0);
+    assert.equal(clock.activeCount(), 0);
+    assert.equal(scheduler.hasPending(), true);
+
+    // Return visible -> single coalesced flush carrying merged flags.
+    visible = true;
+    scheduler.onVisibilityChange(true);
+    assert.equal(flushes.length, 1);
+    assert.deepEqual(flushes[0], { catalog: true, list: true, sources: true, knowledge: false, search: true, quiet: false });
+    assert.equal(scheduler.hasPending(), false);
+
+    // Hiding while a visible timer is already pending cancels the timer and preserves pending flags until visible again.
+    scheduler.schedule({ list: true, sources: true, search: true, quiet: true, throttleMs: BACKGROUND_INDEX_REFRESH_MS });
+    assert.equal(clock.activeCount(), 1);
+    visible = false;
+    scheduler.onVisibilityChange(false);
+    assert.equal(clock.activeCount(), 0);
+    clock.tick(5000);
+    assert.equal(flushes.length, 1);
+    visible = true;
+    scheduler.onVisibilityChange(true);
+    assert.equal(flushes.length, 2);
+  });
+
+  it("wires shell.visibility, document visibilitychange, and auto-index completion flush in EchoesApp.tsx", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const src = readFileSync(resolve(here, "EchoesApp.tsx"), "utf8");
+    assert.ok(src.includes('useUiEvent<{ visible?: boolean }>("shell.visibility"'));
+    assert.ok(src.includes('document.addEventListener("visibilitychange"'));
+    assert.ok(src.includes("BACKGROUND_INDEX_REFRESH_MS"));
+    assert.ok(src.includes("payload.indexState.running === false"));
+    assert.ok(src.includes("refreshSchedulerRef.current?.flushIfPending()"));
   });
 });

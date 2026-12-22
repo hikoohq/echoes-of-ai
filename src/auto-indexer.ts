@@ -14,6 +14,7 @@ const DEFAULTS = {
   manualBatchSize: 20,
   failedCooldownMs: 10 * 60_000,
 };
+const AUTO_BATCHES_PER_WRITE = 5;
 
 export type EchoesAutoIndexOptions = Partial<typeof DEFAULTS>;
 type IndexMode = NonNullable<EchoIndexState["mode"]>;
@@ -93,7 +94,7 @@ export class EchoesAutoIndexer {
     if (this.disposal) return Promise.resolve(emptyResult());
     const requestedEpoch = this.mutationEpoch;
     this.manualRequests++;
-    const preemptedAuto = this.interruptAuto();
+    const preemptedAuto = this.interruptAuto("manual");
     const result = this.tail.then(async () => {
       if (!this.current(requestedEpoch)) return emptyResult();
       // Wait behind mutations already in the archive queue before taking a source snapshot.
@@ -164,9 +165,9 @@ export class EchoesAutoIndexer {
     return this.mutationEpoch === epoch && !this.disposal;
   }
 
-  private interruptAuto(): boolean {
+  private interruptAuto(reason?: "manual"): boolean {
     if (this.active?.mode !== "auto" || this.active.controller.signal.aborted) return false;
-    this.active.controller.abort();
+    this.active.controller.abort(reason);
     return true;
   }
 
@@ -226,6 +227,7 @@ export class EchoesAutoIndexer {
     this.active = { mode, controller };
     const { signal } = controller;
     const current = () => !signal.aborted && this.current(epoch);
+    const canWrite = () => this.current(epoch) && (!signal.aborted || signal.reason === "manual");
     const result = emptyResult();
     let completed = false;
     try {
@@ -258,30 +260,40 @@ export class EchoesAutoIndexer {
       this.indexState = { ...this.indexState, running: true, mode, total: pending.length, processed: 0, synced: 0, failed: 0 };
       this.context.changed?.({ indexState: this.state });
       const batchSize = automatic ? this.options.batchSize : this.options.manualBatchSize;
+      const buffered: IndexBatch["entries"] = [];
+      const flush = async (warnings: EchoWarning[] = []) => {
+        if (!buffered.length) {
+          this.recordBatch(result, 0, 0, warnings);
+          return;
+        }
+        await this.write(async () => {
+          if (!canWrite()) return;
+          const retained = await this.archive.store.upsertIndexEntries(buffered.map(({ entry }) => entry));
+          let synced = 0;
+          for (const { entry, dirtyVersion } of buffered) {
+            if (!Object.hasOwn(retained, entry.echoKey)) continue;
+            synced++;
+            if (this.dirtyVersions.get(entry.echoKey) === dirtyVersion) {
+              this.dirtyVersions.delete(entry.echoKey);
+              this.failedCooldown.delete(entry.echoKey);
+            }
+          }
+          this.recordBatch(result, synced, buffered.length - synced, warnings);
+        });
+        buffered.length = 0;
+      };
       for (let i = 0; i < pending.length && current(); i += batchSize) {
         const { entries, warnings } = await this.readBatch(pending.slice(i, i + batchSize), current, automatic);
-        if (!current()) break;
-
-        if (entries.length) {
-          await this.write(async () => {
-            if (!current()) return;
-            const retained = await this.archive.store.upsertIndexEntries(entries.map(({ entry }) => entry));
-            let synced = 0;
-            for (const { entry, dirtyVersion } of entries) {
-              if (!Object.hasOwn(retained, entry.echoKey)) continue;
-              synced++;
-              if (this.dirtyVersions.get(entry.echoKey) === dirtyVersion) {
-                this.dirtyVersions.delete(entry.echoKey);
-                this.failedCooldown.delete(entry.echoKey);
-              }
-            }
-            this.recordBatch(result, synced, entries.length - synced, warnings);
-          });
+        if (!canWrite()) break;
+        buffered.push(...entries);
+        const hasMore = i + batchSize < pending.length;
+        if (!automatic || !hasMore || signal.aborted || (i / batchSize + 1) % AUTO_BATCHES_PER_WRITE === 0 || this.options.batchDelayMs >= 1_000) {
+          await flush(warnings);
         } else {
-          this.recordBatch(result, 0, 0, warnings);
+          this.recordBatch(result, 0, 0, warnings, buffered.length);
         }
 
-        if (i + batchSize < pending.length && current()) {
+        if (hasMore && current()) {
           try {
             if (automatic) await delay(this.options.batchDelayMs, undefined, { ref: false, signal });
             else await yieldImmediate(undefined, { signal });
@@ -290,6 +302,7 @@ export class EchoesAutoIndexer {
           }
         }
       }
+      if (buffered.length && canWrite()) await flush();
       completed = current();
       return result;
     } finally {
@@ -304,7 +317,9 @@ export class EchoesAutoIndexer {
       if (!current()) break;
       const dirtyVersion = this.dirtyVersions.get(item.echoKey);
       try {
-        batch.entries.push({ entry: await this.archive.readIndexEntry(item), dirtyVersion });
+        const entry = await this.archive.readIndexEntry(item);
+        if (!current()) break;
+        batch.entries.push({ entry, dirtyVersion });
       } catch {
         if (!current()) break;
         const label = item.title?.trim() || item.nativeSessionId;
@@ -317,7 +332,7 @@ export class EchoesAutoIndexer {
     return batch;
   }
 
-  private recordBatch(result: IndexSyncResult, synced: number, discarded: number, warnings: EchoWarning[]): void {
+  private recordBatch(result: IndexSyncResult, synced: number, discarded: number, warnings: EchoWarning[], buffered = 0): void {
     result.synced += synced;
     result.skipped += discarded;
     result.failed += warnings.length;
@@ -326,7 +341,7 @@ export class EchoesAutoIndexer {
     this.indexState = {
       ...this.indexState,
       total: this.indexState.total - discarded,
-      processed: result.synced + result.failed,
+      processed: result.synced + result.failed + buffered,
       synced: result.synced,
       failed: result.failed,
     };
