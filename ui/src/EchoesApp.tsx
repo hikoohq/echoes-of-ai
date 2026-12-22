@@ -58,6 +58,7 @@ import {
   errorText,
   itemFromSearchHit,
   mergeHistoryPage,
+  shouldRefreshSelectedSessionHistory,
   shortTime,
   type EchoCatalogResponse,
   type EchoContinueResponse,
@@ -78,6 +79,7 @@ import {
   type EchoWarning,
   type EchoesTabId,
   type HandoffPreviewResponse,
+  type SelectedSessionVersionState,
   type ShellFocusPayload,
   type SourceKind,
 } from "./echoes-types.js";
@@ -607,6 +609,8 @@ export function EchoesApp() {
     [],
   );
 
+  const loadHistoryRef = useRef<(echoKey: string, beforeId?: string) => Promise<void>>(async () => undefined);
+
   const reloadAll = useCallback(() => {
     if (refreshTimerRef.current !== null) {
       window.clearTimeout(refreshTimerRef.current);
@@ -626,6 +630,7 @@ export function EchoesApp() {
       knowledgeDirtyRef.current = true;
     }
     if (filterQueryRef.current.trim()) setSearchRev((r) => r + 1);
+    if (selectedKeyRef.current) void loadHistoryRef.current(selectedKeyRef.current);
   }, [loadCatalog, loadKnowledge, loadList, loadSourcesStatus]);
 
   useUiEvent<OpenDataChangedPayload>("opendata.changed", (payload) => {
@@ -871,18 +876,21 @@ export function EchoesApp() {
     [bridge, toast],
   );
 
+  loadHistoryRef.current = loadHistory;
+
   useUiEvent("throne.reconnected", () => {
     reloadAll();
-    if (selectedKeyRef.current) void loadHistory(selectedKeyRef.current);
   });
 
   const retainedSelectedRef = useRef<EchoSessionItem | null>(null);
   const retainedSelectedLiveRef = useRef(false);
+  const selectedVersionRef = useRef<SelectedSessionVersionState | null>(null);
   const [retainedRev, setRetainedRev] = useState(0);
 
   const clearSelection = useCallback(() => {
     retainedSelectedRef.current = null;
     retainedSelectedLiveRef.current = false;
+    selectedVersionRef.current = null;
     setSelectedKey("");
     setHistory(null);
     setHistoryError(null);
@@ -890,9 +898,13 @@ export function EchoesApp() {
 
   const selectSession = useCallback(
     (echoKey: string) => {
-      setSelectedKey(echoKey);
-      setHistory(null);
-      setHistoryError(null);
+      const sameSelection = echoKey === selectedKeyRef.current;
+      if (!sameSelection) {
+        selectedVersionRef.current = null;
+        setSelectedKey(echoKey);
+        setHistory(null);
+        setHistoryError(null);
+      }
       setMobileView("detail");
       setDesktopMode((prev) => (prev === "list" ? "split" : prev));
       void loadHistory(echoKey);
@@ -936,6 +948,15 @@ export function EchoesApp() {
     return retained && retained.echoKey === selectedKey ? retained : null;
   }, [resolvedSelectedItem, retainedRev, selectedKey]);
   const selectedIsLive = resolvedSelectedItem ? resolvedSelectedIsLive : retainedSelectedLiveRef.current;
+
+  useEffect(() => {
+    const { next, shouldReload } = shouldRefreshSelectedSessionHistory(selectedVersionRef.current, selectedItem);
+    selectedVersionRef.current = next;
+    if (shouldReload && selectedItem) {
+      void loadHistory(selectedItem.echoKey);
+    }
+  }, [loadHistory, selectedItem]);
+
   const manualSyncBusy = syncingScope !== null || Boolean(indexState?.running && indexState.mode === "manual");
 
   const handleSyncScope = useCallback(
@@ -962,6 +983,7 @@ export function EchoesApp() {
         void loadSourcesStatus();
         void loadList();
         setSearchRev((r) => r + 1);
+        if (selectedKeyRef.current) void loadHistory(selectedKeyRef.current);
       } catch (err) {
         if (startMutationRev === indexMutationRevRef.current) {
           const msg = errorText(err);
@@ -971,7 +993,7 @@ export function EchoesApp() {
         setSyncingScope(null);
       }
     },
-    [bridge, loadList, loadSourcesStatus, locale, manualSyncBusy, toast],
+    [bridge, loadHistory, loadList, loadSourcesStatus, locale, manualSyncBusy, toast],
   );
 
   const handleSaveSources = useCallback(

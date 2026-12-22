@@ -245,6 +245,31 @@ export function mergeHistoryPage(
   };
 }
 
+export interface SelectedSessionVersionState {
+  key: string;
+  sig: string;
+}
+
+export function buildSelectedSessionVersionSig(
+  item: Pick<EchoSessionItem, "updatedAt" | "summary" | "snippet" | "active"> | null | undefined,
+): string {
+  if (!item) return "";
+  return `${item.updatedAt ?? ""}\u0001${item.summary ?? ""}\u0001${item.snippet ?? ""}\u0001${item.active ? "1" : "0"}`;
+}
+
+export function shouldRefreshSelectedSessionHistory(
+  prev: SelectedSessionVersionState | null,
+  selectedItem: Pick<EchoSessionItem, "echoKey" | "updatedAt" | "summary" | "snippet" | "active"> | null | undefined,
+): { next: SelectedSessionVersionState | null; shouldReload: boolean } {
+  if (!selectedItem?.echoKey) return { next: null, shouldReload: false };
+  const next: SelectedSessionVersionState = {
+    key: selectedItem.echoKey,
+    sig: buildSelectedSessionVersionSig(selectedItem),
+  };
+  const shouldReload = Boolean(prev && prev.key === next.key && prev.sig !== next.sig);
+  return { next, shouldReload };
+}
+
 export function shortTime(iso?: string): string {
   if (!iso) return "—";
   const ms = Date.parse(iso);
