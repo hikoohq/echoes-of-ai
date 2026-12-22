@@ -14,6 +14,7 @@ import { PLUGIN_ID } from "./contract.js";
 import type { EchoesAutoIndexOptions } from "./auto-indexer.js";
 import { createEchoesOfAiPlugin, echoesOfAiPlugin } from "./plugin.js";
 import { groupSessionGenerations } from "./session-generations.js";
+import { extractPlainText } from "./search.js";
 import { EchoesStore } from "./store.js";
 import type { EchoCatalogResponse, EchoContinueResponse, EchoHandoffToRelayResponse, EchoHistorianConfigResponse, EchoHistoryResponse, EchoIndexState, EchoListResponse,
   EchoSearchResponse, EchoTurnOutcome, EchoSourcesStatusResponse, HandoffPreviewResponse } from "./types.js";
@@ -94,6 +95,23 @@ async function fixture(t: TestContext, records: SessionRecordSummary[], handle?:
     await plugin.methods!["echoes." + method](params, caller) as T;
   return { home, dataDir, requests, call, events, hostEvents, dispose: () => plugin.dispose?.() };
 }
+
+test("communication tool input is indexed as searchable conversation text", async (t) => {
+  const messages: HarnessMessage[] = [{ id: "reply", role: "assistant", parts: [
+    { type: "tool", name: "mcp__hikoo-group-chat__send_message", input: JSON.stringify({ text: "活动结束请归还救生衣。", token: "unrelated-token" }) },
+    { type: "tool", name: "bash", input: "ignore-command-output" },
+  ] }];
+  assert.match(extractPlainText(messages).text, /归还救生衣/);
+  assert.doesNotMatch(extractPlainText(messages).text, /unrelated-token|ignore-command-output/);
+  const f = await fixture(t, [WORKSPACE], method => {
+    if (method === "harness.listAdapters") return [];
+    assert.equal(method, "sessions.history");
+    return { messages, source: "offline", truncated: false, nodeId: "local" };
+  });
+  await f.call("index.sync");
+  const result = await f.call<EchoSearchResponse>("search", { query: "归还救生衣" });
+  assert.deepEqual(result.hits.map(hit => [hit.echoKey, hit.matchField]), [["rec:r-a", "content"]]);
+});
 
 test("I-5 scoped context and search enforce workspace and caller authority", async (t) => {
   const other = { ...WORKSPACE, recordId: "r-b", workspaceId: "ws-b", nativeSessionId: "native-b" };

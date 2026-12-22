@@ -16,6 +16,20 @@ export function matchesTagFilter(itemTags: readonly string[], { tag, tags }: { t
   return (!tag || itemTags.includes(tag)) && (!tags?.length || tags.some((value) => itemTags.includes(value)));
 }
 
+function communicationText(name: string, input?: string): string {
+  if (!input || !/(?:^|__|[.:/])(?:send_message|write_doc|propose_group_message)$/i.test(name)) return "";
+  try {
+    const payload = JSON.parse(input) as { text?: unknown; content?: unknown; title?: unknown; parts?: unknown } | null;
+    const fields = [payload?.text, payload?.content, payload?.title].filter((value): value is string => typeof value === "string" && Boolean(value.trim()));
+    if (Array.isArray(payload?.parts)) {
+      for (const part of payload.parts) if (typeof part?.text === "string" && part.text.trim()) fields.push(part.text);
+    }
+    return fields.join("\n");
+  } catch {
+    return input.slice(0, MAX_INDEX_TEXT_CHARS);
+  }
+}
+
 export function extractPlainText(messages: readonly HarnessMessage[]): { text: string; snippet: string } {
   const chunks: string[] = [];
   let snippet = "";
@@ -26,7 +40,7 @@ export function extractPlainText(messages: readonly HarnessMessage[]): { text: s
       if (part.type === "text" || part.type === "reasoning" || part.type === "notice") {
         piece = part.text.trim();
       } else if (part.type === "tool") {
-        piece = [part.name, part.title].filter(Boolean).join(" ").trim();
+        piece = [part.name, part.title, communicationText(part.name, part.input)].filter(Boolean).join(" ").trim();
       } else if (part.type === "patch" && part.files.length > 0) {
         piece = part.files.join(" ");
       }
