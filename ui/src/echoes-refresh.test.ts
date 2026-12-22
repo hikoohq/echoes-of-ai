@@ -1,5 +1,8 @@
 import * as assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   mergeHistoryPage,
   shouldRefreshSelectedSessionHistory,
@@ -68,5 +71,15 @@ describe("F4: echoes selected session detail refresh on metadata change", () => 
     assert.equal(merged.messages.length, 40);
     assert.equal(merged.messages[0]?.id, "m-1");
     assert.equal(merged.messages[39]?.id, "m-40");
+  });
+
+  it("refreshes the open session detail directly when user clicks the manual list refresh button", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const src = readFileSync(resolve(here, "EchoesApp.tsx"), "utf8");
+    const match = /const handleRefreshList = useCallback\(\(\) => \{[\s\S]*?\}, \[[^\]]+\]\);/.exec(src);
+    assert.ok(match, "handleRefreshList callback must exist in EchoesApp.tsx");
+    assert.match(match[0], /void loadList\(\)/);
+    assert.match(match[0], /selectedKeyRef\.current/);
+    assert.match(match[0], /loadHistory\(selectedKeyRef\.current\)/);
   });
 });

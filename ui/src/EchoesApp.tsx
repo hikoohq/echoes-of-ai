@@ -1517,7 +1517,10 @@ export function EchoesApp() {
 
   const handleRefreshList = useCallback(() => {
     void loadList();
-  }, [loadList]);
+    if (selectedKeyRef.current) {
+      void loadHistory(selectedKeyRef.current);
+    }
+  }, [loadHistory, loadList]);
 
   const handleSelectSession = useCallback(
     (echoKey: string) => {
