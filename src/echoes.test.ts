@@ -96,6 +96,44 @@ async function fixture(t: TestContext, records: SessionRecordSummary[], handle?:
   return { home, dataDir, requests, call, events, hostEvents, dispose: () => plugin.dispose?.() };
 }
 
+test("history pages use verified locators and rediscover only stale locations", async t => {
+  const native = { ...NATIVE, cwd: join(tmpdir(), "echo-native") };
+  const key = `nat:${native.targetId}:${native.nativeSessionId}`;
+  const f = await fixture(t, [native, WORKSPACE], (method, params) => {
+    if (method === "harness.listAdapters") return [];
+    assert.equal(method, "sessions.history");
+    if (params.harnessId === "old-harness" || params.workspaceId === "old-workspace") throw notFound("Stale locator");
+    if (params.cwd === "/forbidden") throw forbidden("Original location is inaccessible");
+    return { messages: [message("visible", "Archive data")], source: "offline" };
+  });
+  const listCount = () => f.requests.filter(({ method, params }) => method === "sessions.listRecords" && params.includeNative).length;
+  await f.call("meta.update", { echoKey: key, note: "Keep this note" });
+  for (const beforeId of ["p1", "p2", "p3"]) await f.call("history", { echoKey: key, limit: 40, beforeId });
+  const cold = listCount();
+  assert.equal(cold, 3);
+  f.requests.length = 0;
+  const hint = { echoKey: key, targetId: native.targetId, nativeSessionId: native.nativeSessionId, harnessId: native.harnessId, cwd: native.cwd };
+  for (const beforeId of ["p1", "p2", "p3"]) {
+    const page = await f.call<EchoHistoryResponse>("history", { ...hint, limit: 40, beforeId });
+    assert.equal(page.meta?.note, "Keep this note");
+  }
+  assert.equal(listCount(), 0);
+  t.diagnostic(`native discovery RPCs for 3 pages, echoKey only vs with locator: ${cold}/${listCount()}`);
+  assert.equal(f.requests.length, 3);
+  await assert.rejects(f.call("history", { ...hint, nativeSessionId: "some-other-session" }), { code: "INVALID_ARGUMENT" });
+  await assert.rejects(f.call("history", { echoKey: "rec:other", recordId: "r-a" }), { code: "INVALID_ARGUMENT" });
+  assert.equal(f.requests.length, 3);
+  await assert.rejects(f.call("history", { ...hint, cwd: "/forbidden" }), { code: "FORBIDDEN" });
+  assert.equal(listCount(), 0);
+  await f.call("history", { ...hint, harnessId: "old-harness", limit: 40 });
+  assert.equal(listCount(), 1);
+  assert.deepEqual(f.requests.filter(({ method }) => method === "sessions.history").at(-1)?.params, {
+    targetId: native.targetId, nativeSessionId: native.nativeSessionId, harnessId: native.harnessId, cwd: native.cwd, limit: 40,
+  });
+  await f.call("history", { echoKey: "rec:r-a", workspaceId: "old-workspace", memberId: "dev", recordId: "r-a" });
+  assert.deepEqual(f.requests.at(-1), { method: "sessions.history", params: { recordId: "r-a" } });
+});
+
 test("an unchanged legacy history is indexed once with searchable communication text", async (t) => {
   const messages: HarnessMessage[] = [{ id: "reply", role: "assistant", parts: [
     { type: "tool", name: "mcp__hikoo-group-chat__send_message", input: JSON.stringify({ text: "活动结束请归还救生衣。", token: "unrelated-token" }) },

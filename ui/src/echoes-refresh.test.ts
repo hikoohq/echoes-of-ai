@@ -7,7 +7,13 @@ import {
   mergeHistoryPage,
   shouldRefreshSelectedSessionHistory,
   type EchoHistoryResponse,
+  type EchoSearchHit,
+  type EchoSessionItem,
 } from "./echoes-types.js";
+import {
+  buildEchoHistoryRequest,
+  findKnownEchoSessionItem,
+} from "./echoes-history-request.js";
 import {
   BACKGROUND_INDEX_REFRESH_MS,
   REFRESH_COALESCE_MS,
@@ -256,5 +262,116 @@ describe("P6c: echoes background auto-index throttling and hidden-view deferred 
     const reconnectIdx = src.indexOf('useUiEvent("throne.reconnected"');
     assert.ok(reconnectIdx >= 0);
     assert.ok(src.slice(reconnectIdx, reconnectIdx + 240).includes("if (!isPageVisible())"));
+  });
+});
+
+describe("Item 4: echoes-of-ai direct location params for echoes.history", () => {
+  const nativeItem: EchoSessionItem = {
+    echoKey: "nat:codex-cli:sess-42",
+    sourceKind: "native",
+    targetId: "codex-cli",
+    harnessId: "codex-main",
+    nativeSessionId: "sess-42",
+    cwd: "/Users/demo/project",
+    title: "Codex Refactor",
+    active: false,
+    nodeId: "local",
+    indexed: true,
+    updatedAt: "2026-12-23T01:00:00.000Z",
+    tags: [],
+  };
+
+  const workspaceMemberItem: EchoSessionItem = {
+    echoKey: "rec:rec-ws-1",
+    sourceKind: "workspace",
+    recordId: "rec-ws-1",
+    workspaceId: "ws-alpha",
+    memberId: "backend",
+    targetId: "claude-code",
+    nativeSessionId: "claude-sess-1",
+    title: "Backend Session",
+    active: true,
+    nodeId: "local",
+    indexed: true,
+    updatedAt: "2026-12-23T01:05:00.000Z",
+    tags: [],
+  };
+
+  const standaloneItem: EchoSessionItem = {
+    echoKey: "rec:rec-solo-9",
+    sourceKind: "standalone",
+    recordId: "rec-solo-9",
+    targetId: "codex-cli",
+    nativeSessionId: "solo-sess-9",
+    title: "Standalone Chat",
+    active: false,
+    nodeId: "local",
+    indexed: true,
+    updatedAt: "2026-12-23T01:10:00.000Z",
+    tags: [],
+  };
+
+  it("sends direct native location fields (targetId, nativeSessionId, harnessId, cwd) and beforeId", () => {
+    const req = buildEchoHistoryRequest(nativeItem.echoKey, nativeItem, "msg-120");
+    assert.deepEqual(req, {
+      echoKey: "nat:codex-cli:sess-42",
+      targetId: "codex-cli",
+      nativeSessionId: "sess-42",
+      harnessId: "codex-main",
+      cwd: "/Users/demo/project",
+      limit: 40,
+      beforeId: "msg-120",
+    });
+  });
+
+  it("sends workspaceId, memberId, and recordId for workspace member sessions and recordId for standalone sessions", () => {
+    assert.deepEqual(buildEchoHistoryRequest(workspaceMemberItem.echoKey, workspaceMemberItem), {
+      echoKey: "rec:rec-ws-1",
+      workspaceId: "ws-alpha",
+      memberId: "backend",
+      recordId: "rec-ws-1",
+      limit: 40,
+    });
+    assert.deepEqual(buildEchoHistoryRequest(standaloneItem.echoKey, standaloneItem), {
+      echoKey: "rec:rec-solo-9",
+      recordId: "rec-solo-9",
+      limit: 40,
+    });
+  });
+
+  it("falls back to { echoKey, limit } on cold deep link and resolves known items across items, retainedSelected, and searchHits", () => {
+    assert.equal(
+      findKnownEchoSessionItem("nat:codex-cli:unknown", {
+        items: [nativeItem],
+        retainedSelected: null,
+        searchHits: [],
+      }),
+      null,
+    );
+    assert.deepEqual(buildEchoHistoryRequest("nat:codex-cli:unknown", null), {
+      echoKey: "nat:codex-cli:unknown",
+      limit: 40,
+    });
+    const searchHit: EchoSearchHit = {
+      echoKey: standaloneItem.echoKey,
+      sourceKind: "standalone",
+      recordId: standaloneItem.recordId,
+      targetId: standaloneItem.targetId,
+      nativeSessionId: standaloneItem.nativeSessionId,
+      title: standaloneItem.title,
+      tags: [],
+      snippet: "match",
+      matchField: "content",
+    };
+    const sources = {
+      items: [nativeItem],
+      retainedSelected: workspaceMemberItem,
+      searchHits: [searchHit],
+    };
+    assert.equal(findKnownEchoSessionItem(nativeItem.echoKey, sources), nativeItem);
+    assert.equal(findKnownEchoSessionItem(workspaceMemberItem.echoKey, sources), workspaceMemberItem);
+    const fromSearch = findKnownEchoSessionItem(standaloneItem.echoKey, sources);
+    assert.equal(fromSearch?.echoKey, standaloneItem.echoKey);
+    assert.equal(fromSearch?.recordId, standaloneItem.recordId);
   });
 });

@@ -85,6 +85,13 @@ export const historyInputSchema = z
       Boolean(v.workspaceId && v.memberId) ||
       Boolean(v.targetId && v.nativeSessionId),
     "Provide echoKey, recordId, workspaceId+memberId, or targetId+nativeSessionId.",
+  )
+  .refine(
+    ({ workspaceId, memberId, recordId, targetId, nativeSessionId, harnessId, cwd }) => {
+      const native = targetId !== undefined || nativeSessionId !== undefined || harnessId !== undefined || cwd !== undefined;
+      return Boolean(workspaceId) === Boolean(memberId) && (!native || Boolean(targetId && nativeSessionId && !recordId && !workspaceId));
+    },
+    "Select one session locator.",
   );
 
 export const searchInputSchema = z.object({

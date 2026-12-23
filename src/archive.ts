@@ -1,6 +1,10 @@
 import { isAbsolute } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import {
+  DETAIL_CODES,
   forbidden,
+  invalidArgument,
+  isVortexError,
   notFound,
   type IdentitiesListResult,
   type PluginHostBridge,
@@ -31,6 +35,7 @@ import {
   type EchoSourcesStatusResponse,
   type EchoWarning,
   type SourceKind,
+  type historyInputSchema,
   type listInputSchema,
 } from "./types.js";
 
@@ -384,62 +389,55 @@ export class EchoesArchive {
     }
   }
 
-  async history(params: {
-    echoKey?: string;
-    workspaceId?: string;
-    memberId?: string;
-    recordId?: string;
-    targetId?: string;
-    nativeSessionId?: string;
-    harnessId?: string;
-    cwd?: string;
-    limit?: number;
-    beforeId?: string;
-    preferOffline?: boolean;
-  }): Promise<EchoHistoryResponse> {
-    let payload: Record<string, unknown>;
-    let resolvedKey = params.echoKey;
-    if (params.workspaceId && params.memberId && params.recordId) {
-      payload = { workspaceId: params.workspaceId, memberId: params.memberId, recordId: params.recordId };
-      resolvedKey ??= `rec:${params.recordId}`;
-    } else if (params.recordId) {
-      payload = { recordId: params.recordId };
-      resolvedKey ??= `rec:${params.recordId}`;
-    } else if (params.workspaceId && params.memberId) {
-      payload = { workspaceId: params.workspaceId, memberId: params.memberId };
-      resolvedKey ??= `rec:${params.workspaceId}:${params.memberId}`;
-    } else if (params.targetId && params.nativeSessionId) {
-      payload = this.buildPayloadForItem({
-        targetId: params.targetId,
-        nativeSessionId: safeNativeSessionIdSchema.parse(params.nativeSessionId),
-        harnessId: params.harnessId,
-        cwd: params.cwd,
-      });
-      resolvedKey ??= `nat:${params.targetId}:${params.nativeSessionId}`;
-    } else if (params.echoKey) {
-      const parsed = parseEchoKey(params.echoKey);
-      if (parsed.kind === "rec") {
-        payload = { recordId: parsed.recordId };
-      } else {
-        const { items } = await this.list({ targetId: parsed.targetId, includeNative: true, limit: 200 });
-        const record = items.find((item) => item.echoKey === params.echoKey);
-        payload = record ? this.buildPayloadForItem(record) : {
-          targetId: parsed.targetId,
-          nativeSessionId: safeNativeSessionIdSchema.parse(parsed.nativeSessionId),
-        };
+  private async historyLocator(echoKey: string): Promise<Record<string, unknown>> {
+    const parsed = parseEchoKey(echoKey);
+    if (parsed.kind === "rec") return { recordId: parsed.recordId };
+    const { items } = await this.list({ targetId: parsed.targetId, includeNative: true, limit: 200 });
+    const record = items.find(item => item.echoKey === echoKey);
+    return record ? this.buildPayloadForItem(record) : {
+      targetId: parsed.targetId, nativeSessionId: safeNativeSessionIdSchema.parse(parsed.nativeSessionId),
+    };
+  }
+
+  async history(params: z.infer<typeof historyInputSchema>): Promise<EchoHistoryResponse> {
+    const { echoKey, workspaceId, memberId, recordId, targetId, nativeSessionId, harnessId, cwd, limit, beforeId, preferOffline } = params;
+    const parsed = echoKey ? parseEchoKey(echoKey) : undefined;
+    const memberScope = workspaceId && memberId ? { workspaceId, memberId } : undefined;
+    const registered = Boolean(recordId || memberScope);
+    const native = !registered && Boolean(targetId && nativeSessionId);
+    if (!echoKey && !native && !registered) throw notFound("Session selector is required.");
+    if (parsed && (registered && (parsed.kind !== "rec" || recordId !== undefined && parsed.recordId !== recordId) ||
+      native && (parsed.kind !== "nat" || parsed.targetId !== targetId || parsed.nativeSessionId !== nativeSessionId)))
+      throw invalidArgument("Session locator does not match echoKey.");
+    const currentSeatKey = memberScope ? `${workspaceId}:${memberId}` : undefined;
+    const selectedRecordId = recordId ?? (parsed?.kind === "rec" && parsed.recordId !== currentSeatKey ? parsed.recordId : undefined);
+    const payload = native ? this.buildPayloadForItem({ targetId: targetId!, nativeSessionId: safeNativeSessionIdSchema.parse(nativeSessionId), harnessId, cwd })
+      : registered ? {
+        ...memberScope,
+        ...(selectedRecordId && { recordId: selectedRecordId }),
+      } : undefined;
+    const resolvedKey = echoKey ?? (native ? `nat:${targetId}:${nativeSessionId}` : `rec:${recordId ?? `${workspaceId}:${memberId}`}`);
+    const page = (locator: Record<string, unknown>) => this.invokeRuntimeHistory({ ...locator,
+      ...(limit !== undefined && { limit }), ...(beforeId !== undefined && { beforeId }), ...(preferOffline === true && { preferOffline }),
+    });
+    const history = async () => {
+      if (!payload) return page(await this.historyLocator(resolvedKey));
+      try { return await page(payload); }
+      catch (error) {
+        if (!echoKey || !isVortexError(error) || !(error.code === "NOT_FOUND" ||
+          error.details?.code === DETAIL_CODES.LOCATION_REMOVED ||
+          error.code === "INVALID_ARGUMENT" && error.message === "Harness does not match the session record.")) throw error;
+        const fallback = await this.historyLocator(echoKey);
+        if (isDeepStrictEqual(payload, fallback)) throw error;
+        return page(fallback);
       }
-    } else {
-      throw notFound("Session selector is required.");
-    }
-    if (params.limit !== undefined) payload.limit = params.limit;
-    if (params.beforeId !== undefined) payload.beforeId = params.beforeId;
-    if (params.preferOffline === true) payload.preferOffline = true;
+    };
 
     const [hist, notes, tagStore] = await Promise.all([
-      this.invokeRuntimeHistory(payload), this.store.readMeta(), readUserTagsFile(this.homeDir),
+      history(), this.store.readMeta(), readUserTagsFile(this.homeDir),
     ]);
-    const meta = sessionMeta(tagStore, resolvedKey!, notes[resolvedKey!]);
-    return { echoKey: resolvedKey!, ...hist, ...(meta ? { meta } : {}) };
+    const meta = sessionMeta(tagStore, resolvedKey, notes[resolvedKey]);
+    return { echoKey: resolvedKey, ...hist, ...(meta ? { meta } : {}) };
   }
 
   async search(params: {

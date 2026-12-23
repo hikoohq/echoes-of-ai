@@ -95,6 +95,7 @@ import {
   sessionScopeKey,
 } from "./echoes-session-display.js";
 import { t } from "./i18n.js";
+import { buildEchoHistoryRequest, findKnownEchoSessionItem } from "./echoes-history-request.js";
 import {
   BACKGROUND_INDEX_REFRESH_MS,
   createEchoesRefreshScheduler,
@@ -228,6 +229,8 @@ export function EchoesApp() {
   selectedKeyRef.current = selectedKey;
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  const searchHitsRef = useRef(searchHits);
+  searchHitsRef.current = searchHits;
   const historyRef = useRef(history);
   historyRef.current = history;
   const activeDistillJobIdRef = useRef(activeDistillJobId);
@@ -864,11 +867,15 @@ export function EchoesApp() {
         setHistoryError(null);
       }
       try {
-        const res = await bridge.invoke<EchoHistoryResponse>("echoes.history", {
-          echoKey,
-          limit: 40,
-          ...(beforeId ? { beforeId } : {}),
+        const knownItem = findKnownEchoSessionItem(echoKey, {
+          items: itemsRef.current,
+          retainedSelected: retainedSelectedRef.current,
+          searchHits: searchHitsRef.current,
         });
+        const res = await bridge.invoke<EchoHistoryResponse>(
+          "echoes.history",
+          buildEchoHistoryRequest(echoKey, knownItem, beforeId),
+        );
         if (seq !== historySeqRef.current) return;
         setHistory((prev) => mergeHistoryPage(prev, res, beforeId));
       } catch (err) {
