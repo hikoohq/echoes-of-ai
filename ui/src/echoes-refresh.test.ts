@@ -263,6 +263,23 @@ describe("P6c: echoes background auto-index throttling and hidden-view deferred 
     assert.ok(reconnectIdx >= 0);
     assert.ok(src.slice(reconnectIdx, reconnectIdx + 240).includes("if (!isPageVisible())"));
   });
+
+  it("v0.1.6: routes embedded CLI launch/resume to written-chat cli-groups with cwd while preserving standalone cli-workbench fallback", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const uiSrcDir = existsSync(join(here, "EchoesApp.tsx")) ? here : resolve(here, "../../../ui/src");
+    const src = readFileSync(resolve(uiSrcDir, "EchoesApp.tsx"), "utf8");
+    const launchIdx = src.indexOf("const handleIdentityLaunched = useCallback");
+    assert.ok(launchIdx >= 0);
+    const launchBlock = src.slice(launchIdx, launchIdx + 1200);
+    assert.match(launchBlock, /pageId:\s*"written-chat"/);
+    assert.match(launchBlock, /tab:\s*"cli-groups"/);
+    assert.match(launchBlock, /result\.cwd/);
+    assert.doesNotMatch(launchBlock, /pageId:\s*"cli-workbench"/);
+    // Standalone fallback must stay intact
+    assert.match(launchBlock, /surface === "standalone"/);
+    assert.match(launchBlock, /setActiveTab\("cli-workbench"\)/);
+    assert.match(src, /<CliWorkbench[\s\S]*surface="standalone"/);
+  });
 });
 
 describe("Item 4: echoes-of-ai direct location params for echoes.history", () => {
