@@ -315,7 +315,7 @@ export class EchoesArchive {
   }
 
   async list(params: ListInput = {}): Promise<EchoListResponse> {
-    const { items, tags, warnings } = await this.loadListState(params);
+    const { items, tags, warnings } = await this.loadListState(params, { nativeLimit: 200 });
     return { items, tags, warnings, indexState: this.indexer.state };
   }
 

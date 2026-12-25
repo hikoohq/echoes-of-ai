@@ -809,6 +809,16 @@ function indexRows(count: number, sourceKind: "native" | "standalone" = "standal
   }));
 }
 
+test("default archive listing includes native sessions 51 through 200 and honors an explicit cap", async t => {
+  const f = await fixture(t, indexRows(201, "native"));
+  const listed = await f.call<EchoListResponse>("list");
+  const ids = new Set(listed.items.map(item => item.nativeSessionId));
+  assert.equal(ids.size, 200);
+  for (let index = 50; index < 200; index++) assert.ok(ids.has("row-" + index));
+  assert.equal(ids.has("row-200"), false);
+  assert.equal((await f.call<EchoListResponse>("list", { includeNative: true, limit: 7 })).items.length, 7);
+});
+
 test("startup indexes past the native list limit and search distinguishes live and deleted sessions", async (t) => {
   const records = [...indexRows(66, "native"), WORKSPACE, SOLO];
   const f = await indexingFixture(t, records, { initialDelayMs: 0 });
@@ -824,8 +834,8 @@ test("startup indexes past the native list limit and search distinguishes live a
   assert.equal(changes.at(-1)?.indexChanged, undefined);
   const defaultList = await f.call<EchoListResponse>("list");
   assert.equal(defaultList.indexState?.running, false);
-  assert.equal(defaultList.items.filter(({ sourceKind }) => sourceKind === "native").length, 50);
-  assert.ok(!defaultList.items.some(({ nativeSessionId }) => nativeSessionId === "row-65"));
+  assert.equal(defaultList.items.filter(({ sourceKind }) => sourceKind === "native").length, 66);
+  assert.ok(defaultList.items.some(({ nativeSessionId }) => nativeSessionId === "row-65"));
   const reads = requestCount(f, "sessions.listRecords");
   assert.equal((await f.call<EchoSourcesStatusResponse>("sources.status")).indexState?.synced, records.length);
   assert.equal(requestCount(f, "sessions.listRecords"), reads);
