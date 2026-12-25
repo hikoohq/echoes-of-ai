@@ -353,3 +353,19 @@ export function itemFromSearchHit(hit: EchoSearchHit): EchoSessionItem {
     snippet: hit.snippet,
   };
 }
+
+export function sourceKindsForCard(kind: SourceKind): SourceKind[] {
+  return kind === "standalone" ? ["standalone", "relay"] : [kind];
+}
+
+export function formatIndexCorruptWarning(warning: EchoWarning): { title: string; text: string } {
+  const title = t("echoes.sources.corruptTitle", "本地全文索引异常");
+  const text =
+    warning.code === "INDEX_CORRUPT"
+      ? t(
+          "echoes.sources.corruptBody",
+          "全文索引缓存已损坏，已按空索引降级；点击「同步索引」可重建。",
+        )
+      : warning.message;
+  return { title, text };
+}

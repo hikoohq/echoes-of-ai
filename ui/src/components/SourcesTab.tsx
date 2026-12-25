@@ -26,7 +26,9 @@ import {
 import {
   echoesErrorOverrides,
   errorText,
+  formatIndexCorruptWarning,
   shortTime,
+  sourceKindsForCard,
   sourceLabel,
   type EchoSourcesConfig,
   type EchoSourcesStatusResponse,
@@ -80,9 +82,7 @@ export interface SourcesTabProps {
   onViewSessions: (target: SourceCardTarget) => void;
 }
 
-export function sourceKindsForCard(kind: SourceKind): SourceKind[] {
-  return kind === "standalone" ? ["standalone", "relay"] : [kind];
-}
+export { sourceKindsForCard };
 
 function normalizeIdList(list: readonly string[]): string[] {
   return [...new Set(list)].sort();
@@ -470,15 +470,14 @@ export const SourcesTab = memo(function SourcesTab({
             </div>
           )}
 
-          {status.index.corruptWarning && (
-            <div className="echoes-sources-notice">
-              <Notice
-                tone="warn"
-                title={t("echoes.sources.corruptTitle", "本地全文索引异常")}
-                text={status.index.corruptWarning.message}
-              />
-            </div>
-          )}
+          {status.index.corruptWarning && (() => {
+            const notice = formatIndexCorruptWarning(status.index.corruptWarning);
+            return (
+              <div className="echoes-sources-notice">
+                <Notice tone="warn" title={notice.title} text={notice.text} />
+              </div>
+            );
+          })()}
 
           <div className="echoes-sources-card-wrap" ref={topCardRef}>
             <ConfigSectionCard

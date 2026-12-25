@@ -720,6 +720,10 @@ const ECHOES_MESSAGES: MessageBundle = {
     "zh-CN": "本地全文索引异常",
     en: "Local full-text index error",
   },
+  "echoes.sources.corruptBody": {
+    "zh-CN": "全文索引缓存已损坏，已按空索引降级；点击「同步索引」可重建。",
+    en: "The local full-text search index cache is corrupted and fell back to an empty index. Click \"Sync search index\" to rebuild it.",
+  },
   "echoes.continue.deliveryUncertain": {
     "zh-CN": "这次续接没有收到确认，暂时无法判断是否已送达。请先打开原会话查看，确认没收到再重试。",
     en: "No delivery confirmation was received for this follow-up. Check the original session before retrying.",

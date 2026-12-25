@@ -50,7 +50,7 @@ import { CliWorkbench } from "@hikoo-core/ai-weaver-ui/terminal";
 import { EmbeddedDistillDrawer } from "./components/EmbeddedDistillDrawer.js";
 import { HandoffDrawer, type HandoffModalMode } from "./components/HandoffDrawer.js";
 import { SessionsTab } from "./components/SessionsTab.js";
-import { SourcesTab, type SourceCardTarget, type SourcesDraft } from "./components/SourcesTab.js";
+import { SourcesTab, sourceKindsForCard, type SourceCardTarget, type SourcesDraft } from "./components/SourcesTab.js";
 import {
   buildOutcomeNotice,
   decodeIdentityKey,
@@ -1172,7 +1172,7 @@ export function EchoesApp() {
   const handleViewSourceSessions = useCallback(
     (target: SourceCardTarget) => {
       const nextValues: Record<string, string[]> = {
-        sourceKind: target.kind === "standalone" ? ["standalone", "relay"] : [target.kind],
+        sourceKind: sourceKindsForCard(target.kind),
       };
       if (target.kind === "workspace" && target.workspaceId) nextValues.workspaceId = [target.workspaceId];
       else if (target.kind === "native" && target.targetId) nextValues.targetId = [target.targetId];

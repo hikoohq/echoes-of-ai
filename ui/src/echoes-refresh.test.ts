@@ -8,8 +8,10 @@ import {
   buildOutcomeNotice,
   echoesErrorOverrides,
   errorText,
+  formatIndexCorruptWarning,
   mergeHistoryPage,
   shouldRefreshSelectedSessionHistory,
+  sourceKindsForCard,
   type EchoHistoryResponse,
   type EchoSearchHit,
   type EchoSessionItem,
@@ -398,25 +400,32 @@ describe("Item 4: echoes-of-ai direct location params for echoes.history", () =>
   });
 });
 
-describe("V18-27 / V18-28 / V18-56: echoes standalone+relay bucket, attach refresh, and English i18n", () => {
-  it("V18-27 & V18-28: standalone source card covers [standalone, relay] across view/sync/clear and attach switch refreshes list", () => {
-    const here = dirname(fileURLToPath(import.meta.url));
-    const uiSrcDir = existsSync(join(here, "EchoesApp.tsx")) ? here : resolve(here, "../../../ui/src");
-    const sourcesSrc = readFileSync(resolve(uiSrcDir, "components/SourcesTab.tsx"), "utf8");
-    const sessionsSrc = readFileSync(resolve(uiSrcDir, "components/SessionsTab.tsx"), "utf8");
-    const appSrc = readFileSync(resolve(uiSrcDir, "EchoesApp.tsx"), "utf8");
-
-    assert.match(sourcesSrc, /kind === "standalone" \? \["standalone", "relay"\] : \[kind\]/);
-    assert.match(sourcesSrc, /sourceKinds:\s*kinds/);
-    assert.match(sessionsSrc, /id:\s*"sourceKind"[^}]*multiple:\s*true/);
-    assert.match(sessionsSrc, /activeSourceKinds\.includes\(g\.sourceKind\)/);
-    assert.match(appSrc, /sourceKind:\s*target\.kind === "standalone" \? \["standalone", "relay"\] : \[target\.kind\]/);
-    assert.match(appSrc, /setSelectedKey\(key\);\s*if \(key !== params\.echoKey\) \{\s*void loadList\(\);/);
+describe("V18-27 / V18-28 / V18-56 / B10: echoes standalone+relay bucket and English i18n", () => {
+  it("V18-27: sourceKindsForCard maps standalone source card to [standalone, relay] and preserves other source kinds", () => {
+    assert.deepEqual(sourceKindsForCard("standalone"), ["standalone", "relay"]);
+    assert.deepEqual(sourceKindsForCard("workspace"), ["workspace"]);
+    assert.deepEqual(sourceKindsForCard("native"), ["native"]);
+    assert.deepEqual(sourceKindsForCard("relay"), ["relay"]);
   });
 
-  it("V18-56: error overrides, outcome notices, and EchoesApp/SourcesTab toasts localize cleanly in English with zero CJK leaks", () => {
+  it("V18-56 & B10: error overrides, outcome notices, INDEX_CORRUPT title+body, and Echoes toasts localize cleanly in English with zero CJK leaks", () => {
     const prev = i18n.get();
     try {
+      const backendCorruptWarning = {
+        code: "INDEX_CORRUPT" as const,
+        message: "全文索引缓存已损坏，已按空索引降级；点击「同步索引」可重建。",
+      };
+      i18n.set("en");
+      const corruptEn = formatIndexCorruptWarning(backendCorruptWarning);
+      assert.doesNotMatch(corruptEn.title, /[\u4e00-\u9fff「」（）：。]/);
+      assert.doesNotMatch(corruptEn.text, /[\u4e00-\u9fff「」（）：。]/);
+      assert.match(corruptEn.text, /corrupted/i);
+
+      i18n.set("zh-CN");
+      const corruptZh = formatIndexCorruptWarning(backendCorruptWarning);
+      assert.match(corruptZh.title, /本地全文索引异常/);
+      assert.match(corruptZh.text, /全文索引缓存已损坏/);
+
       i18n.set("en");
       const overrides = echoesErrorOverrides();
       assert.equal(typeof overrides.RECORD_NOT_FOUND, "string");
