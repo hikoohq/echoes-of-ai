@@ -172,7 +172,7 @@ export const createEchoesOfAiPlugin = (
         input: continueInputSchema,
         handler: async (p) => {
           const result = await handoff.continueSession(p);
-          if (!result.started) {
+          if (!result.started || result.mode === "attached") {
             sessionChanged(result.recordId);
             kit.events.emit("changed", { sessionChanged: true, recordId: result.recordId });
           }

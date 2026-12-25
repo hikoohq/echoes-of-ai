@@ -26,7 +26,9 @@ import {
 import {
   echoesErrorOverrides,
   errorText,
+  formatIndexCorruptWarning,
   shortTime,
+  sourceKindsForCard,
   sourceLabel,
   type EchoSourcesConfig,
   type EchoSourcesStatusResponse,
@@ -68,15 +70,19 @@ export interface SourcesTabProps {
     workspaceId?: string;
     targetId?: string;
     sourceKind?: SourceKind;
+    sourceKinds?: SourceKind[];
     force?: boolean;
   }) => Promise<void>;
   onClearIndex: (params: {
     workspaceId?: string;
     targetId?: string;
     sourceKind?: SourceKind;
+    sourceKinds?: SourceKind[];
   }) => Promise<void>;
   onViewSessions: (target: SourceCardTarget) => void;
 }
+
+export { sourceKindsForCard };
 
 function normalizeIdList(list: readonly string[]): string[] {
   return [...new Set(list)].sort();
@@ -395,11 +401,12 @@ export const SourcesTab = memo(function SourcesTab({
             onClick={(event) => {
               event.stopPropagation();
               if (syncDisabled) return;
+              const kinds = sourceKindsForCard(card.kind);
               void onSyncScope({
                 scopeKey: card.key,
                 ...(card.workspaceId ? { workspaceId: card.workspaceId } : {}),
                 ...(card.targetId ? { targetId: card.targetId } : {}),
-                sourceKind: card.kind,
+                ...(kinds.length > 1 ? { sourceKinds: kinds } : { sourceKind: card.kind }),
               });
             }}
           >
@@ -463,11 +470,14 @@ export const SourcesTab = memo(function SourcesTab({
             </div>
           )}
 
-          {status.index.corruptWarning && (
-            <div className="echoes-sources-notice">
-              <Notice tone="warn" title="本地全文索引异常" text={status.index.corruptWarning.message} />
-            </div>
-          )}
+          {status.index.corruptWarning && (() => {
+            const notice = formatIndexCorruptWarning(status.index.corruptWarning);
+            return (
+              <div className="echoes-sources-notice">
+                <Notice tone="warn" title={notice.title} text={notice.text} />
+              </div>
+            );
+          })()}
 
           <div className="echoes-sources-card-wrap" ref={topCardRef}>
             <ConfigSectionCard
@@ -636,10 +646,11 @@ export const SourcesTab = memo(function SourcesTab({
           const target = pendingClearCard;
           setPendingClearCard(null);
           if (target) {
+            const kinds = sourceKindsForCard(target.kind);
             void onClearIndex({
               ...(target.workspaceId ? { workspaceId: target.workspaceId } : {}),
               ...(target.targetId ? { targetId: target.targetId } : {}),
-              sourceKind: target.kind,
+              ...(kinds.length > 1 ? { sourceKinds: kinds } : { sourceKind: target.kind }),
             });
           }
         }}

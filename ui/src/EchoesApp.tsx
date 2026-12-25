@@ -50,7 +50,7 @@ import { CliWorkbench } from "@hikoo-core/ai-weaver-ui/terminal";
 import { EmbeddedDistillDrawer } from "./components/EmbeddedDistillDrawer.js";
 import { HandoffDrawer, type HandoffModalMode } from "./components/HandoffDrawer.js";
 import { SessionsTab } from "./components/SessionsTab.js";
-import { SourcesTab, type SourceCardTarget, type SourcesDraft } from "./components/SourcesTab.js";
+import { SourcesTab, sourceKindsForCard, type SourceCardTarget, type SourcesDraft } from "./components/SourcesTab.js";
 import {
   buildOutcomeNotice,
   decodeIdentityKey,
@@ -347,7 +347,8 @@ export function EchoesApp() {
     }
   }, [activeTab, setActiveTab, surface]);
 
-  const sourceKindFilter = (filterState.values.sourceKind?.[0] ?? "") as "" | SourceKind;
+  const sourceKindFilters = (filterState.values.sourceKind ?? []).filter(Boolean) as SourceKind[];
+  const sourceKindKey = sourceKindFilters.join(",");
   const targetIdFilter = filterState.values.targetId?.[0] ?? "";
   const workspaceIdFilter = filterState.values.workspaceId?.[0] ?? "";
   const tagsKey = (filterState.values.tags ?? []).join("\u0000");
@@ -751,13 +752,16 @@ export function EchoesApp() {
       const sendErr = payload.sendError ?? payload.error;
       if (sendErr) {
         const msg = payload.deliveryUncertain
-          ? "这次续接没有收到确认，暂时无法判断是否已送达。请先打开原会话查看，确认没收到再重试。"
-          : `后台续接未能完成：${errorText(sendErr)}`;
+          ? t(
+              "echoes.continue.deliveryUncertain",
+              "这次续接没有收到确认，暂时无法判断是否已送达。请先打开原会话查看，确认没收到再重试。",
+            )
+          : t("echoes.continue.bgFailed", "后台续接未能完成：{error}", { error: errorText(sendErr) });
         toast.push({ tone: "error", text: msg });
       } else if (payload.closeWarning) {
         toast.push({ tone: "warn", text: payload.closeWarning });
       } else {
-        toast.push({ tone: "ok", text: "后台会话回合已完成，已刷新历史记录。" });
+        toast.push({ tone: "ok", text: t("echoes.continue.bgDone", "后台会话回合已完成，已刷新历史记录。") });
       }
       const targetKey = payload.recordId ? `rec:${payload.recordId}` : selectedKeyRef.current;
       if (targetKey && targetKey === selectedKeyRef.current) {
@@ -818,7 +822,7 @@ export function EchoesApp() {
 
   useEffect(() => {
     const trimmed = filterState.query.trim();
-    const depsKey = `${trimmed}\u0001${sourceKindFilter}\u0001${workspaceIdFilter}\u0001${targetIdFilter}\u0001${tagsKey}`;
+    const depsKey = `${trimmed}\u0001${sourceKindKey}\u0001${workspaceIdFilter}\u0001${targetIdFilter}\u0001${tagsKey}`;
     const sameCriteria = depsKey === lastSearchDepsKeyRef.current;
     lastSearchDepsKeyRef.current = depsKey;
     const quiet = sameCriteria && searchRev === quietSearchRevRef.current;
@@ -829,6 +833,7 @@ export function EchoesApp() {
     }
     const seq = ++searchSeqRef.current;
     const tags = tagsKey ? tagsKey.split("\u0000") : [];
+    const activeSourceKinds = sourceKindKey ? (sourceKindKey.split(",") as SourceKind[]) : [];
     const timer = window.setTimeout(() => {
       if (!isPageVisible()) {
         scheduleRefresh({ search: true, quiet });
@@ -839,7 +844,11 @@ export function EchoesApp() {
           query: trimmed,
           // Server performs complete-group filtering & per-group best-hit dedupe before applying limit,
           // so passing all active filter facets prevents high-volume unmatched groups from crowding out results.
-          ...(sourceKindFilter ? { sourceKind: sourceKindFilter } : {}),
+          ...(activeSourceKinds.length > 1
+            ? { sourceKinds: activeSourceKinds }
+            : activeSourceKinds.length === 1
+              ? { sourceKind: activeSourceKinds[0] }
+              : {}),
           ...(workspaceIdFilter ? { workspaceId: workspaceIdFilter } : {}),
           ...(targetIdFilter ? { targetId: targetIdFilter } : {}),
           ...(tags.length > 0 ? { tags } : {}),
@@ -855,7 +864,7 @@ export function EchoesApp() {
         });
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [bridge, filterState.query, sourceKindFilter, workspaceIdFilter, targetIdFilter, tagsKey, searchRev, toast]);
+  }, [bridge, filterState.query, sourceKindKey, workspaceIdFilter, targetIdFilter, tagsKey, searchRev, toast]);
 
   const loadHistory = useCallback(
     async (echoKey: string, beforeId?: string) => {
@@ -990,6 +999,7 @@ export function EchoesApp() {
       workspaceId?: string;
       targetId?: string;
       sourceKind?: SourceKind;
+      sourceKinds?: SourceKind[];
       force?: boolean;
     }) => {
       if (!bridge || manualSyncBusy) return;
@@ -999,7 +1009,11 @@ export function EchoesApp() {
         const res = await bridge.invoke<EchoIndexSyncResponse>("echoes.index.sync", {
           ...(params.workspaceId ? { workspaceId: params.workspaceId } : {}),
           ...(params.targetId ? { targetId: params.targetId } : {}),
-          ...(params.sourceKind ? { sourceKind: params.sourceKind } : {}),
+          ...(params.sourceKinds?.length
+            ? { sourceKinds: params.sourceKinds }
+            : params.sourceKind
+              ? { sourceKind: params.sourceKind }
+              : {}),
           ...(params.force ? { force: true } : {}),
         });
         if (startMutationRev === indexMutationRevRef.current) {
@@ -1045,7 +1059,7 @@ export function EchoesApp() {
   );
 
   const handleClearIndex = useCallback(
-    async (params: { workspaceId?: string; targetId?: string; sourceKind?: SourceKind }) => {
+    async (params: { workspaceId?: string; targetId?: string; sourceKind?: SourceKind; sourceKinds?: SourceKind[] }) => {
       if (!bridge) return;
       try {
         const res = await bridge.invoke<EchoIndexClearResponse>("echoes.index.clear", params);
@@ -1100,7 +1114,8 @@ export function EchoesApp() {
   }, []);
 
   const handleSaveMeta = useCallback(
-    async (echoKey: string, patch: { tags?: string[]; note?: string }, statusText = "已保存会话标签/备注。") => {
+    async (echoKey: string, patch: { tags?: string[]; note?: string }, statusText?: string) => {
+      const resolvedStatus = statusText ?? t("echoes.meta.saved", "已保存会话标签/备注。");
       if (!bridge) return;
       const updatesTags = patch.tags !== undefined;
       if (updatesTags) markSelfToken(selfTagEventsRef.current, echoKey);
@@ -1149,14 +1164,16 @@ export function EchoesApp() {
         setAllTags([...new Set(nextItems.flatMap((item) => item.tags))].sort());
       }
       if (filterQueryRef.current.trim()) setSearchRev((r) => r + 1);
-      toast.push({ tone: "ok", text: statusText, sound: "knock" });
+      toast.push({ tone: "ok", text: resolvedStatus, sound: "knock" });
     },
     [bridge, toast],
   );
 
   const handleViewSourceSessions = useCallback(
     (target: SourceCardTarget) => {
-      const nextValues: Record<string, string[]> = { sourceKind: [target.kind] };
+      const nextValues: Record<string, string[]> = {
+        sourceKind: sourceKindsForCard(target.kind),
+      };
       if (target.kind === "workspace" && target.workspaceId) nextValues.workspaceId = [target.workspaceId];
       else if (target.kind === "native" && target.targetId) nextValues.targetId = [target.targetId];
       const apply = (preserveSessionDraft: boolean) => {
@@ -1416,7 +1433,9 @@ export function EchoesApp() {
       if (targets.length > MAX_DISTILL_SESSIONS) {
         toast.push({
           tone: "warn",
-          text: `单次知识提炼最多勾选 ${MAX_DISTILL_SESSIONS} 条会话，已按上限截取。`,
+          text: t("echoes.distill.limitWarn", "单次知识提炼最多勾选 {max} 条会话，已按上限截取。", {
+            max: MAX_DISTILL_SESSIONS,
+          }),
         });
       }
       const nextScope = sessionScopeKey(limited);
@@ -1450,7 +1469,7 @@ export function EchoesApp() {
       const echoKeys = distillTargets.map((item) => item.echoKey);
       const sources = buildDistillSourcesPayload(distillTargets);
       const ref = decodeIdentityKey(params.identityId);
-      if (!ref) throw new Error("请先选择用于执行知识提炼的身份。");
+      if (!ref) throw new Error(t("echoes.distill.identityRequired", "请先选择用于执行知识提炼的身份。"));
       activeDistillScopeRef.current = sessionScopeKey(distillTargets);
       setActiveDistillTarget({ tier: "global" });
       const started = await bridge.invoke<HistorianJobStarted>("echoes.historian.distill", {
@@ -1479,7 +1498,7 @@ export function EchoesApp() {
           })
           .catch(() => {});
       }
-      toast.push({ tone: "info", text: "已派发知识提炼任务（后台生成草稿中）…" });
+      toast.push({ tone: "info", text: t("echoes.distill.dispatched", "已派发知识提炼任务（后台生成草稿中）…") });
       return started;
     },
     [bridge, distillTargets, sharedDistillWorkspace?.id, toast],
@@ -1492,7 +1511,7 @@ export function EchoesApp() {
         const snap = await bridge.invoke<HistorianJobSnapshot>("echoes.historian.jobCancel", { jobId });
         distillJobsCacheRef.current.set(snap.jobId, snap);
         setActiveDistillJob(snap);
-        toast.push({ tone: "info", text: "已取消本次知识提炼。" });
+        toast.push({ tone: "info", text: t("echoes.distill.cancelled", "已取消本次知识提炼。") });
       } catch (err) {
         const msg = errorText(err);
         toast.push({ tone: "error", text: msg });
@@ -1521,7 +1540,7 @@ export function EchoesApp() {
         mode: params.mode,
         content: params.content,
       });
-      toast.push({ tone: "ok", title: "已沉淀开放知识", text: saved.relativePath, sound: "stamp" });
+      toast.push({ tone: "ok", title: t("echoes.knowledge.savedTitle", "已沉淀开放知识"), text: saved.relativePath, sound: "stamp" });
       await loadKnowledge();
       return saved;
     },
@@ -1873,7 +1892,7 @@ export function EchoesApp() {
     [items, sourcesLoaded, sourcesStatus.index.totalEntries],
   );
   const hasActiveSessionFilter = Boolean(
-    sourceKindFilter || workspaceIdFilter || targetIdFilter || tagsKey || filterState.query.trim(),
+    sourceKindFilters.length > 0 || workspaceIdFilter || targetIdFilter || tagsKey || filterState.query.trim(),
   );
   const echoesEmpty =
     loadedOnce &&
@@ -2059,10 +2078,10 @@ export function EchoesApp() {
         onExecuteHandoff={async (params) => {
           const res = await bridge!.invoke<EchoTurnOutcome>("echoes.handoff.execute", params);
           if (res.complete || res.started) {
-            const notice = buildOutcomeNotice("交接会话", res);
+            const notice = buildOutcomeNotice(t("echoes.outcome.handoff", "交接会话"), res);
             toast.push({
               tone: notice.tone,
-              title: notice.title ?? "跨身份交接已发起",
+              title: notice.title ?? t("echoes.outcome.handoffStarted", "跨身份交接已发起"),
               text: notice.text,
               ...(notice.tone === "ok" ? { sound: "stamp" as const } : {}),
             });
@@ -2072,7 +2091,10 @@ export function EchoesApp() {
         onContinueSession={async (params) => {
           const res = await bridge!.invoke<EchoContinueResponse>("echoes.continue", params);
           if (res.complete || res.started) {
-            const label = res.mode === "attached" ? "接管外部原生会话" : "续接独立会话";
+            const label =
+              res.mode === "attached"
+                ? t("echoes.outcome.attachedNative", "接管外部原生会话")
+                : t("echoes.outcome.continueStandalone", "续接独立会话");
             const notice = buildOutcomeNotice(label, res);
             toast.push({
               tone: notice.tone,
@@ -2083,10 +2105,13 @@ export function EchoesApp() {
             if (selectedKeyRef.current === params.echoKey) {
               const key = res.mode === "attached" && res.recordId ? `rec:${res.recordId}` : params.echoKey;
               const applySwitch = () => {
-                if (key !== params.echoKey && sourceKindFilter === "native") {
+                if (key !== params.echoKey && sourceKindFilters.length === 1 && sourceKindFilters[0] === "native") {
                   setFilterState((prev) => ({ ...prev, values: { ...prev.values, sourceKind: [] } }));
                 }
                 setSelectedKey(key);
+                if (key !== params.echoKey) {
+                  void loadList();
+                }
                 void loadHistory(key);
               };
               if (key !== params.echoKey && noteDirtyRef.current) {
@@ -2109,7 +2134,12 @@ export function EchoesApp() {
         onToRelay={async (params) => {
           const res = await bridge!.invoke<EchoHandoffToRelayResponse>("echoes.handoff.toRelay", params);
           const threadLabel = params.title?.trim() || res.threadId;
-          const base = `已摘录 ${res.messageCount} 条消息创建接力线程「${threadLabel}」${res.truncated ? "（超长内容已截断）" : ""}`;
+          const truncatedSuffix = res.truncated ? t("echoes.relay.truncatedSuffix", "（超长内容已截断）") : "";
+          const base = t("echoes.relay.createdBase", "已摘录 {count} 条消息创建接力线程「{title}」{truncated}", {
+            count: res.messageCount,
+            title: threadLabel,
+            truncated: truncatedSuffix,
+          });
           try {
             await bridge!.invoke("shell.navigate", {
               pageId: "written-chat",
@@ -2117,11 +2147,25 @@ export function EchoesApp() {
               tab: "relay",
               itemId: res.threadId,
             });
-            const summary = `${base}，正在跳转多身份工作台。`;
-            toast.push({ tone: "ok", title: "已转入多身份工作台续聊", text: summary, sound: "stamp" });
+            const summary = t("echoes.relay.jumpSummary", "{base}，正在跳转多身份工作台。", { base });
+            toast.push({
+              tone: "ok",
+              title: t("echoes.relay.jumpTitle", "已转入多身份工作台续聊"),
+              text: summary,
+              sound: "stamp",
+            });
           } catch {
-            const guidance = `${base}。当前为独立窗口，请切回主窗「聊天 → 多身份工作台」打开继续对话。`;
-            toast.push({ tone: "ok", title: "接力线程已创建，请在主窗打开", text: guidance, sound: "stamp" });
+            const guidance = t(
+              "echoes.relay.standaloneGuidance",
+              "{base}。当前为独立窗口，请切回主窗「聊天 → 多身份工作台」打开继续对话。",
+              { base },
+            );
+            toast.push({
+              tone: "ok",
+              title: t("echoes.relay.standaloneTitle", "接力线程已创建，请在主窗打开"),
+              text: guidance,
+              sound: "stamp",
+            });
           }
           return res;
         }}

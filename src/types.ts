@@ -6,6 +6,15 @@ export const SPEC_VERSION_RE = /^1(?:\.\d+){0,2}$/;
 export const SOURCE_KINDS = ["workspace", "relay", "standalone", "native"] as const;
 export type SourceKind = (typeof SOURCE_KINDS)[number];
 
+const sourceFilter = {
+  sourceKind: z.enum(SOURCE_KINDS).optional(),
+  sourceKinds: z.array(z.enum(SOURCE_KINDS)).max(SOURCE_KINDS.length).optional(),
+};
+export type SourceFilter = { sourceKind?: SourceKind; sourceKinds?: readonly SourceKind[] };
+export function matchesSourceKind(kind: SourceKind, { sourceKind, sourceKinds }: SourceFilter) {
+  return (sourceKind === undefined || sourceKind === kind) && (sourceKinds === undefined || sourceKinds.includes(kind));
+}
+
 export interface EchoHistorianConfigResponse {
   global: GlobalHistorianConfig;
   globalDiagnostic?: GlobalHistorianDiagnostic;
@@ -54,7 +63,7 @@ export const metaUpdateSchema = z
   .refine((v) => v.tags !== undefined || v.note !== undefined, "Provide tags or note.");
 
 export const listInputSchema = z.object({
-  sourceKind: z.enum(SOURCE_KINDS).optional(),
+  ...sourceFilter,
   workspaceId: hikooIdSchema.optional(),
   targetId: hikooIdSchema.optional(),
   tag: nonEmptyStringSchema.optional(),
@@ -96,7 +105,7 @@ export const historyInputSchema = z
 
 export const searchInputSchema = z.object({
   query: nonEmptyStringSchema.max(200),
-  sourceKind: z.enum(SOURCE_KINDS).optional(),
+  ...sourceFilter,
   workspaceId: hikooIdSchema.optional(),
   targetId: hikooIdSchema.optional(),
   tag: nonEmptyStringSchema.optional(),
@@ -107,7 +116,7 @@ export const searchInputSchema = z.object({
 export const indexSyncInputSchema = z.object({
   workspaceId: hikooIdSchema.optional(),
   targetId: hikooIdSchema.optional(),
-  sourceKind: z.enum(SOURCE_KINDS).optional(),
+  ...sourceFilter,
   force: z.boolean().optional(),
   limit: z.number().int().min(1).max(500).optional(),
 });
@@ -116,7 +125,7 @@ export type EchoIndexSyncInput = z.infer<typeof indexSyncInputSchema>;
 export const indexClearInputSchema = z.strictObject({
   workspaceId: hikooIdSchema.optional(),
   targetId: hikooIdSchema.optional(),
-  sourceKind: z.enum(SOURCE_KINDS).optional(),
+  ...sourceFilter,
   echoKey: echoKeySchema.optional(),
 });
 

@@ -96,6 +96,61 @@ async function fixture(t: TestContext, records: SessionRecordSummary[], handle?:
   return { home, dataDir, requests, call, events, hostEvents, dispose: () => plugin.dispose?.() };
 }
 
+test("independent source filters cover standalone and relay without clearing workspace entries", async t => {
+  const relay = { ...SOLO, sourceKind: "relay" as const, recordId: "r-relay", nativeSessionId: "native-relay" };
+  const f = await fixture(t, [WORKSPACE, SOLO, relay, NATIVE]);
+  const sourceKinds = ["standalone", "relay"];
+  const filtered = await f.call<EchoListResponse>("list", { sourceKinds });
+  assert.deepEqual(filtered.items.map(item => item.echoKey).sort(), ["rec:r-relay", "rec:r-solo"]);
+  assert.deepEqual((await f.call<EchoListResponse>("list", { sourceKind: "standalone" })).items.map(item => item.echoKey), ["rec:r-solo"]);
+  assert.equal((await f.call<{ synced: number }>("index.sync", { sourceKinds })).synced, 2);
+  await f.call("index.sync", { sourceKind: "workspace" });
+  const result = await f.call<EchoSearchResponse>("search", { sourceKinds, query: "fixture passage" });
+  assert.deepEqual(result.hits.map(hit => hit.echoKey).sort(), ["rec:r-relay", "rec:r-solo"]);
+  assert.deepEqual(await f.call("index.clear", { sourceKinds: [] }), { cleared: 0, remaining: 3 });
+  assert.deepEqual(await f.call("index.clear", { sourceKinds }), { cleared: 2, remaining: 1 });
+});
+
+test("handoff fetches the original user turn before a page of tool calls", async t => {
+  const user: HarnessMessage = { ...message("question", "Keep the original question."), role: "user" };
+  const tool: HarnessMessage = { id: "tool", role: "assistant", parts: [{ type: "tool", name: "Read", output: "fixture result" }] };
+  const reply = message("reply", "Keep the final reply.");
+  const f = await fixture(t, [SOLO], (method, params) => {
+    assert.equal(method, "sessions.history");
+    if (params.beforeId === tool.id) return { messages: [user], truncated: false, oldestId: user.id };
+    return { messages: [tool, reply], truncated: true, oldestId: tool.id };
+  });
+  const preview = await f.call<HandoffPreviewResponse>("handoff.preview", { echoKey: "rec:r-solo", maxTurns: 1, includeTools: true });
+  assert.match(preview.prompt, /Keep the original question\.[\s\S]*\[工具\] Read[\s\S]*Keep the final reply\./);
+  assert.equal(preview.messageCount, 3);
+});
+
+test("attaching native history notifies listeners while the first turn is still pending", async t => {
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const f = await fixture(t, [NATIVE], async method => {
+    if (method === "harness.listAdapters") return [];
+    if (method === "sessions.open") return { id: "attached", recordId: "new-record", nativeSessionId: NATIVE.nativeSessionId, targetId: NATIVE.targetId };
+    if (method === "harness.closeSession") return {};
+    assert.equal(method, "harness.send");
+    await pending;
+    return { accepted: true, complete: true, text: "reply" };
+  });
+  await writeResource(f.home, "harness", "codex", { specVersion: "1", id: "codex", name: "Codex", targetId: NATIVE.targetId,
+    entryPath: join(f.home, "codex") });
+  const events: unknown[] = [];
+  f.events.on(PLUGIN_ID + ".changed", payload => events.push(payload));
+  try {
+    const outcome = await f.call<EchoContinueResponse>("continue", {
+      echoKey: `nat:${NATIVE.targetId}:${NATIVE.nativeSessionId}`, cwd: f.home, prompt: "Resume",
+    });
+    assert.deepEqual([outcome.mode, outcome.started], ["attached", true]);
+    assert.ok(events.some(payload => JSON.stringify(payload) === JSON.stringify({ sessionChanged: true, recordId: "new-record" })));
+  } finally {
+    finish();
+  }
+});
+
 test("history pages use verified locators and rediscover only stale locations", async t => {
   const native = { ...NATIVE, cwd: join(tmpdir(), "echo-native") };
   const key = `nat:${native.targetId}:${native.nativeSessionId}`;
