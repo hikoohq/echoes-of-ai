@@ -9,7 +9,7 @@ export const PLUGIN_MANIFEST: PluginManifest = {
   protocolMajor: PLUGIN_PROTOCOL_MAJOR,
   id: PLUGIN_ID,
   name: PLUGIN_NAME,
-  version: "0.1.7",
+  version: "0.1.8",
   kind: "composite",
   description: "Session history archive, full-text search, continuation, handoff, and workspace-scoped context reads.",
   platforms: ["any"],
