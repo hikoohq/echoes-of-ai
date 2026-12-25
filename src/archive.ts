@@ -20,6 +20,7 @@ import { groupSessionGenerations } from "./session-generations.js";
 import { compareIndexRetention, sessionMeta, type EchoesStore } from "./store.js";
 import {
   buildEchoKey,
+  matchesSourceKind,
   parseEchoKey,
   safeNativeSessionIdSchema,
   type EchoAdapterCapabilities,
@@ -34,7 +35,7 @@ import {
   type EchoSourcesConfig,
   type EchoSourcesStatusResponse,
   type EchoWarning,
-  type SourceKind,
+  type SourceFilter,
   type historyInputSchema,
   type listInputSchema,
 } from "./types.js";
@@ -219,7 +220,7 @@ export class EchoesArchive {
       const entry = sessionMeta(tagStore, key, notes[key]);
       if (entry) meta[key] = entry;
     }
-    const includeNative = params.includeNative ?? (sources.includeNative && (!params.sourceKind || params.sourceKind === "native"));
+    const includeNative = params.includeNative ?? (sources.includeNative && matchesSourceKind("native", params));
     // For group-aware listing, only scope runtime fetch by targetId for native-only/targeted lookups
     // so multi-generation chains spanning different engines stay intact; for strict single-record indexing
     // (`groupAware: false`), pass targetId directly to keep index writes strictly within the requested scope.
@@ -227,6 +228,7 @@ export class EchoesArchive {
       params.targetId &&
         (!groupAware ||
           params.sourceKind === "native" ||
+          params.sourceKinds?.every(kind => kind === "native") ||
           (params.includeNative === true && params.limit !== undefined)),
     );
     const runtime = await this.fetchRuntimeRecords({
@@ -264,7 +266,7 @@ export class EchoesArchive {
     }
 
     const hasListFilter = Boolean(
-      params.sourceKind || params.workspaceId || params.targetId || params.tag || params.tags?.length || q,
+      params.sourceKind || params.sourceKinds || params.workspaceId || params.targetId || params.tag || params.tags?.length || q,
     );
     const matchesQuery = (item: EchoSessionItem): boolean => {
       if (!q) return true;
@@ -279,7 +281,7 @@ export class EchoesArchive {
     if (hasListFilter && groupAware) {
       const groups = groupSessionGenerations(enabledItems, (item) => item.echoKey);
       for (const group of groups) {
-        if (params.sourceKind && !group.generations.some((g) => g.sourceKind === params.sourceKind)) continue;
+        if (!group.generations.some((g) => matchesSourceKind(g.sourceKind, params))) continue;
         if (params.workspaceId && !group.generations.some((g) => g.workspaceId === params.workspaceId)) continue;
         if (params.targetId && !group.generations.some((g) => g.targetId === params.targetId)) continue;
         if ((params.tag || params.tags?.length) && !group.generations.some((g) => matchesTagFilter(g.tags, params))) {
@@ -290,7 +292,7 @@ export class EchoesArchive {
       }
     } else if (hasListFilter) {
       for (const item of enabledItems) {
-        if (params.sourceKind && item.sourceKind !== params.sourceKind) continue;
+        if (!matchesSourceKind(item.sourceKind, params)) continue;
         if (params.workspaceId && item.workspaceId !== params.workspaceId) continue;
         if (params.targetId && item.targetId !== params.targetId) continue;
         if ((params.tag || params.tags?.length) && !matchesTagFilter(item.tags, params)) continue;
@@ -440,9 +442,8 @@ export class EchoesArchive {
     return { echoKey: resolvedKey, ...hist, ...(meta ? { meta } : {}) };
   }
 
-  async search(params: {
+  async search(params: SourceFilter & {
     query: string;
-    sourceKind?: SourceKind;
     workspaceId?: string;
     memberId?: string;
     targetId?: string;
@@ -453,7 +454,8 @@ export class EchoesArchive {
     // Load full enabled records within invariant sourceKind/workspaceId scope;
     // rankSearchHits merges live + cached generations into complete chains before filtering by targetId/tags & limiting.
     const state = await this.loadListState({
-      ...(params.sourceKind ? { sourceKind: params.sourceKind } : {}),
+      sourceKind: params.sourceKind,
+      sourceKinds: params.sourceKinds ? [...params.sourceKinds] : undefined,
       ...(params.workspaceId ? { workspaceId: params.workspaceId } : {}),
     }, { nativeLimit: 200 });
     const hits = rankSearchHits({
@@ -464,6 +466,7 @@ export class EchoesArchive {
       meta: state.meta,
       sources: state.sources,
       sourceKind: params.sourceKind,
+      sourceKinds: params.sourceKinds,
       workspaceId: params.workspaceId,
       memberId: params.memberId,
       targetId: params.targetId,
@@ -478,9 +481,9 @@ export class EchoesArchive {
     return this.indexer.sync(input);
   }
 
-  async indexCandidates({ workspaceId, targetId, sourceKind }: EchoIndexSyncInput) {
+  async indexCandidates({ workspaceId, targetId, sourceKind, sourceKinds }: EchoIndexSyncInput) {
     const { items, index, warnings, timedOut } = await this.loadListState(
-      { workspaceId, targetId, sourceKind },
+      { workspaceId, targetId, sourceKind, sourceKinds },
       { groupAware: false, nativeLimit: 200, compareItems: compareIndexRetention },
     );
     return { items, index, warnings, timedOut };

@@ -252,11 +252,35 @@ export class EchoesHandoff {
   }): Promise<HandoffPreviewResponse & { sourceSummary?: string }> {
     const record = await this.archive.resolveRecord(params.echoKey);
     const maxTurns = params.maxTurns ?? 12;
-    const hist = await this.archive.history({ echoKey: record.echoKey, limit: Math.min(100, maxTurns * 2) });
-    const recent = hist.messages.slice(-maxTurns * 2);
+    const limit = Math.min(100, maxTurns * 2);
+    const pages: HarnessMessage[][] = [];
+    const seen = new Set<string>();
+    const cursors = new Set<string>();
+    let beforeId: string | undefined;
+    let turns = 0;
+    let earlier = false;
+    for (let i = 0; i < 8; i++) {
+      const page = await this.archive.history({ echoKey: record.echoKey, limit: i === 0 ? limit : Math.max(40, limit), beforeId });
+      const messages = page.messages.filter(({ id }) => !seen.has(id));
+      for (const { id } of messages) seen.add(id);
+      let start = 0;
+      for (let j = messages.length - 1; j >= 0; j--) {
+        if (messages[j].role === "user" && ++turns === maxTurns) {
+          start = j;
+          break;
+        }
+      }
+      pages.unshift(messages.slice(start));
+      earlier = page.truncated || start > 0;
+      if (turns === maxTurns || !page.truncated || !page.oldestId || cursors.has(page.oldestId)) break;
+      beforeId = page.oldestId;
+      cursors.add(beforeId);
+    }
+    const messages = pages.flat();
+    const recent = turns ? messages : messages.slice(-maxTurns * 2);
     const { body, truncated, includedCount } = formatHarnessMessagesForHandoff(recent, { includeTools: Boolean(params.includeTools) });
-    const isTruncated = truncated || hist.truncated || hist.messages.length > recent.length;
-    const firstUserMsg = hist.messages
+    const isTruncated = truncated || earlier || messages.length > recent.length;
+    const firstUserMsg = recent
       .filter((m: HarnessMessage) => m.role === "user")
       .map((m: HarnessMessage) =>
         m.parts

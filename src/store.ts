@@ -6,6 +6,7 @@ import { readJsonValidated, hikooIdSchema, writeJsonAtomic, writeJsonValidated, 
 import {
   SOURCE_KINDS,
   SPEC_VERSION_RE,
+  matchesSourceKind,
   type EchoIndexEntry,
   type EchoMetaEntry,
   type EchoSourcesConfig,
@@ -252,18 +253,18 @@ export class EchoesStore {
     }
   }
 
-  async clearIndex({ workspaceId, targetId, sourceKind, echoKey }: z.infer<typeof indexClearInputSchema> = {}) {
+  async clearIndex({ workspaceId, targetId, sourceKind, sourceKinds, echoKey }: z.infer<typeof indexClearInputSchema> = {}) {
     const entries = await this.readIndex();
     let cleared = 0;
     for (const [key, entry] of Object.entries(entries)) {
       if (workspaceId !== undefined && entry.workspaceId !== workspaceId) continue;
       if (targetId !== undefined && entry.targetId !== targetId) continue;
-      if (sourceKind !== undefined && entry.sourceKind !== sourceKind) continue;
+      if (!matchesSourceKind(entry.sourceKind, { sourceKind, sourceKinds })) continue;
       if (echoKey !== undefined && entry.echoKey !== echoKey) continue;
       delete entries[key];
       cleared += 1;
     }
-    const scoped = [workspaceId, targetId, sourceKind, echoKey].some((value) => value !== undefined);
+    const scoped = [workspaceId, targetId, sourceKind, sourceKinds, echoKey].some((value) => value !== undefined);
     if (cleared > 0 || !scoped) {
       await writeJsonValidated(this.indexFile, storedIndexSchema, { specVersion: "1", entries });
     }

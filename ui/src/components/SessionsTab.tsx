@@ -232,7 +232,7 @@ export const SessionsTab = memo(function SessionsTab({
     ];
 
     const fields: FilterField[] = [
-      { id: "sourceKind", label: t("echoes.filter.source", "来源"), quick: true, options: sourceOptions },
+      { id: "sourceKind", label: t("echoes.filter.source", "来源"), quick: true, multiple: true, options: sourceOptions },
     ];
     if (targetOptions.length > 0) {
       fields.push({ id: "targetId", label: t("echoes.filter.harness", "AI 引擎"), options: targetOptions });
@@ -255,7 +255,8 @@ export const SessionsTab = memo(function SessionsTab({
     return fields;
   }, [allTags, catalog.harnesses, catalog.workspaces, filterState.values.tags, items, locale]);
 
-  const sourceKindFilter = (filterState.values.sourceKind?.[0] ?? "") as "" | SourceKind;
+  const sourceKindFilters = (filterState.values.sourceKind ?? []).filter(Boolean) as SourceKind[];
+  const sourceKindFiltersKey = sourceKindFilters.join("\u0000");
   const workspaceIdFilter = filterState.values.workspaceId?.[0] ?? "";
   const targetIdFilter = filterState.values.targetId?.[0] ?? "";
   const timeRangeFilter = filterState.values.timeRange?.[0] ?? "";
@@ -297,8 +298,9 @@ export const SessionsTab = memo(function SessionsTab({
     const activeTags = selectedTagFilterKey ? selectedTagFilterKey.split("\u0000") : [];
     const cutoffMs = timeRangeFilter && TIME_RANGE_MS[timeRangeFilter] ? Date.now() - TIME_RANGE_MS[timeRangeFilter] : 0;
 
+    const activeSourceKinds = sourceKindFiltersKey ? (sourceKindFiltersKey.split("\u0000") as SourceKind[]) : [];
     const matchesGroupFilters = (group: SessionGenerationGroup<EchoSessionItem>) => {
-      if (sourceKindFilter && !group.generations.some((g) => g.sourceKind === sourceKindFilter)) {
+      if (activeSourceKinds.length > 0 && !group.generations.some((g) => activeSourceKinds.includes(g.sourceKind))) {
         return false;
       }
       if (workspaceIdFilter && !group.generations.some((g) => g.workspaceId === workspaceIdFilter)) {
@@ -407,7 +409,7 @@ export const SessionsTab = memo(function SessionsTab({
     searchHits,
     selectedTagFilterKey,
     sortBy,
-    sourceKindFilter,
+    sourceKindFiltersKey,
     targetIdFilter,
     timeRangeFilter,
     workspaceIdFilter,

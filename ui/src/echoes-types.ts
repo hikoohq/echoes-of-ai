@@ -198,10 +198,14 @@ export function matchFieldLabel(field: EchoSearchHit["matchField"]): string {
 }
 
 export function echoesErrorOverrides(): VortexErrorOverrides {
-  const notFound =
-    "这条会话的原始记录已经找不到了（可能已被移动或清理）。请先刷新「历史会话」列表，或到原 AI 应用里确认。";
-  const permDenied =
-    "暂时读不到这条会话的正文，Hikoo 没有权限访问该引擎的历史记录目录。请检查目录权限后重试。";
+  const notFound = t(
+    "echoes.err.recordNotFound",
+    "这条会话的原始记录已经找不到了（可能已被移动或清理）。请先刷新「历史会话」列表，或到原 AI 应用里确认。",
+  );
+  const permDenied = t(
+    "echoes.err.permissionDenied",
+    "暂时读不到这条会话的正文，Hikoo 没有权限访问该引擎的历史记录目录。请检查目录权限后重试。",
+  );
   return {
     RECORD_NOT_FOUND: notFound,
     PERMISSION_DENIED: permDenied,
@@ -215,10 +219,16 @@ export function errorText(err: unknown): string {
   const detailCode = typeof obj?.details?.code === "string" ? obj.details.code : undefined;
   const rawMsg = typeof err === "string" ? err : typeof obj?.message === "string" ? obj.message : "";
   if (detailCode === "RECORD_NOT_FOUND" || /has no readable log/i.test(rawMsg)) {
-    return "这条会话的原始记录已经找不到了（可能已被移动或清理）。请先刷新「历史会话」列表，或到原 AI 应用里确认。";
+    return t(
+      "echoes.err.recordNotFound",
+      "这条会话的原始记录已经找不到了（可能已被移动或清理）。请先刷新「历史会话」列表，或到原 AI 应用里确认。",
+    );
   }
   if (detailCode === "PERMISSION_DENIED" || /\b(EACCES|EPERM)\b|permission denied/i.test(rawMsg)) {
-    return "暂时读不到这条会话的正文，Hikoo 没有权限访问该引擎的历史记录目录。请检查目录权限后重试。";
+    return t(
+      "echoes.err.permissionDenied",
+      "暂时读不到这条会话的正文，Hikoo 没有权限访问该引擎的历史记录目录。请检查目录权限后重试。",
+    );
   }
   return formatVortexError(err);
 }
@@ -281,23 +291,33 @@ export function shortTime(iso?: string): string {
 
 export function buildOutcomeNotice(label: string, res: EchoTurnOutcome & { started?: boolean }): NoticeMessage {
   if (res.started) {
+    const recordPart = res.recordId ? t("echoes.outcome.recordPart", "记录：{id}", { id: res.recordId }) : "";
     return {
       tone: "ok",
-      title: `${label}已派发（${res.targetId}）`,
-      text: `后台执行中，完成后将自动同步新回复并刷新历史记录。${res.recordId ? `记录：${res.recordId}` : ""}`,
+      title: t("echoes.outcome.dispatchedTitle", "{label}已派发（{targetId}）", { label, targetId: res.targetId }),
+      text: t("echoes.outcome.dispatchedText", "后台执行中，完成后将自动同步新回复并刷新历史记录。{recordPart}", {
+        recordPart,
+      }),
     };
   }
   const parts: string[] = [];
-  if (res.recordId) parts.push(`记录：${res.recordId}`);
-  if (res.replyText?.trim()) parts.push(`回复：${res.replyText.trim().slice(0, 180)}`);
+  if (res.recordId) parts.push(t("echoes.outcome.recordPart", "记录：{id}", { id: res.recordId }).trim());
+  if (res.replyText?.trim()) {
+    parts.push(t("echoes.outcome.replyPart", "回复：{text}", { text: res.replyText.trim().slice(0, 180) }));
+  }
   if (res.closed) {
-    parts.push("临时会话已自动关闭。");
+    parts.push(t("echoes.outcome.closedOk", "临时会话已自动关闭。"));
   } else {
-    parts.push("消息已处理完，回复已保存在「历史会话」中。临时会话未能自动关闭，无需重发，可在会话列表中确认状态。");
+    parts.push(
+      t(
+        "echoes.outcome.closedWarn",
+        "消息已处理完，回复已保存在「历史会话」中。临时会话未能自动关闭，无需重发，可在会话列表中确认状态。",
+      ),
+    );
   }
   return {
     tone: res.closed ? "ok" : "warn",
-    title: `${label}（${res.targetId}）`,
+    title: t("echoes.outcome.doneTitle", "{label}（{targetId}）", { label, targetId: res.targetId }),
     text: parts.join(" · "),
   };
 }

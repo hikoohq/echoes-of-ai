@@ -716,6 +716,86 @@ const ECHOES_MESSAGES: MessageBundle = {
     "zh-CN": "可选：直接发一条续接指令…",
     en: "Optional: send a follow-up instruction immediately...",
   },
+  "echoes.sources.corruptTitle": {
+    "zh-CN": "本地全文索引异常",
+    en: "Local full-text index error",
+  },
+  "echoes.continue.deliveryUncertain": {
+    "zh-CN": "这次续接没有收到确认，暂时无法判断是否已送达。请先打开原会话查看，确认没收到再重试。",
+    en: "No delivery confirmation was received for this follow-up. Check the original session before retrying.",
+  },
+  "echoes.continue.bgFailed": {
+    "zh-CN": "后台续接未能完成：{error}",
+    en: "Background follow-up failed: {error}",
+  },
+  "echoes.continue.bgDone": {
+    "zh-CN": "后台会话回合已完成，已刷新历史记录。",
+    en: "Background session turn completed; history refreshed.",
+  },
+  "echoes.meta.saved": {
+    "zh-CN": "已保存会话标签/备注。",
+    en: "Saved session tags and note.",
+  },
+  "echoes.distill.limitWarn": {
+    "zh-CN": "单次知识提炼最多勾选 {max} 条会话，已按上限截取。",
+    en: "You can distill at most {max} sessions at once; selection was capped.",
+  },
+  "echoes.distill.identityRequired": {
+    "zh-CN": "请先选择用于执行知识提炼的身份。",
+    en: "Please select an identity to run knowledge distillation.",
+  },
+  "echoes.distill.dispatched": {
+    "zh-CN": "已派发知识提炼任务（后台生成草稿中）…",
+    en: "Knowledge distillation started (generating draft in background)…",
+  },
+  "echoes.distill.cancelled": {
+    "zh-CN": "已取消本次知识提炼。",
+    en: "Knowledge distillation cancelled.",
+  },
+  "echoes.knowledge.savedTitle": {
+    "zh-CN": "已沉淀开放知识",
+    en: "Saved to Open Knowledge",
+  },
+  "echoes.outcome.handoff": { "zh-CN": "交接会话", en: "Handoff session" },
+  "echoes.outcome.handoffStarted": { "zh-CN": "跨身份交接已发起", en: "Cross-identity handoff started" },
+  "echoes.outcome.attachedNative": { "zh-CN": "接管外部原生会话", en: "Attach native session" },
+  "echoes.outcome.continueStandalone": { "zh-CN": "续接独立会话", en: "Continue standalone session" },
+  "echoes.outcome.dispatchedTitle": { "zh-CN": "{label}已派发（{targetId}）", en: "{label} dispatched ({targetId})" },
+  "echoes.outcome.dispatchedText": {
+    "zh-CN": "后台执行中，完成后将自动同步新回复并刷新历史记录。{recordPart}",
+    en: "Running in background; new replies will sync automatically when finished.{recordPart}",
+  },
+  "echoes.outcome.recordPart": { "zh-CN": "记录：{id}", en: " Record: {id}" },
+  "echoes.outcome.replyPart": { "zh-CN": "回复：{text}", en: "Reply: {text}" },
+  "echoes.outcome.closedOk": { "zh-CN": "临时会话已自动关闭。", en: "Temporary session closed automatically." },
+  "echoes.outcome.closedWarn": {
+    "zh-CN": "消息已处理完，回复已保存在「历史会话」中。临时会话未能自动关闭，无需重发，可在会话列表中确认状态。",
+    en: "Message completed and reply saved in History. The temporary session did not close automatically; no need to resend.",
+  },
+  "echoes.outcome.doneTitle": { "zh-CN": "{label}（{targetId}）", en: "{label} ({targetId})" },
+  "echoes.relay.createdBase": {
+    "zh-CN": "已摘录 {count} 条消息创建接力线程「{title}」{truncated}",
+    en: "Created relay thread “{title}” with {count} excerpted messages{truncated}",
+  },
+  "echoes.relay.truncatedSuffix": { "zh-CN": "（超长内容已截断）", en: " (long content truncated)" },
+  "echoes.relay.jumpSummary": {
+    "zh-CN": "{base}，正在跳转多身份工作台。",
+    en: "{base}. Opening Multi-Identity Workbench.",
+  },
+  "echoes.relay.jumpTitle": { "zh-CN": "已转入多身份工作台续聊", en: "Sent to Multi-Identity Workbench" },
+  "echoes.relay.standaloneGuidance": {
+    "zh-CN": "{base}。当前为独立窗口，请切回主窗「聊天 → 多身份工作台」打开继续对话。",
+    en: "{base}. You are in a standalone window; switch to the main window (Chat → Multi-Identity Workbench) to continue.",
+  },
+  "echoes.relay.standaloneTitle": { "zh-CN": "接力线程已创建，请在主窗打开", en: "Relay thread created; open in main window" },
+  "echoes.err.recordNotFound": {
+    "zh-CN": "这条会话的原始记录已经找不到了（可能已被移动或清理）。请先刷新「历史会话」列表，或到原 AI 应用里确认。",
+    en: "The original session record could not be found (it may have been moved or removed). Refresh History or check the source AI app.",
+  },
+  "echoes.err.permissionDenied": {
+    "zh-CN": "暂时读不到这条会话的正文，Hikoo 没有权限访问该引擎的历史记录目录。请检查目录权限后重试。",
+    en: "Unable to read this session's transcript because Hikoo lacks permission to access the engine's history directory. Check permissions and retry.",
+  },
 };
 
 i18n.register(ECHOES_MESSAGES);

@@ -1,7 +1,7 @@
 import type { HarnessMessage, SessionRecordSummary } from "@hikoo-core/ai-law-contracts";
 import { groupSessionGenerations } from "./session-generations.js";
 import { MAX_INDEX_TEXT_CHARS } from "./store.js";
-import { buildEchoKey, type EchoIndexEntry, type EchoMetaEntry, type EchoSearchHit, type EchoSessionItem, type EchoSourcesConfig, type SourceKind } from "./types.js";
+import { buildEchoKey, matchesSourceKind, type EchoIndexEntry, type EchoMetaEntry, type EchoSearchHit, type EchoSessionItem, type EchoSourcesConfig, type SourceFilter } from "./types.js";
 
 export const INDEX_TEXT_VERSION = 2;
 
@@ -82,14 +82,13 @@ export function compareSearchHitsByRelevance(a: EchoSearchHit, b: EchoSearchHit)
   return (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "");
 }
 
-export function rankSearchHits(params: {
+export function rankSearchHits(params: SourceFilter & {
   query: string;
   items: readonly EchoSessionItem[];
   records: readonly SessionRecordSummary[];
   index: Record<string, EchoIndexEntry>;
   meta: Record<string, EchoMetaEntry>;
   sources: EchoSourcesConfig;
-  sourceKind?: SourceKind;
   workspaceId?: string;
   memberId?: string;
   targetId?: string;
@@ -190,7 +189,7 @@ export function rankSearchHits(params: {
   const groups = groupSessionGenerations(pool, (item) => item.echoKey);
   const hits: EchoSearchHit[] = [];
   for (const group of groups) {
-    if (params.sourceKind && !group.generations.some((g) => g.sourceKind === params.sourceKind)) continue;
+    if (!group.generations.some((g) => matchesSourceKind(g.sourceKind, params))) continue;
     if (params.workspaceId && !group.generations.some((g) => g.workspaceId === params.workspaceId)) continue;
     if (params.memberId && !group.generations.some((g) => g.memberId === params.memberId)) continue;
     if (params.targetId && !group.generations.some((g) => g.targetId === params.targetId)) continue;

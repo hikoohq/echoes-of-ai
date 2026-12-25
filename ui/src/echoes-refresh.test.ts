@@ -3,13 +3,18 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { i18n } from "@hikoo-core/ai-weaver-ui";
 import {
+  buildOutcomeNotice,
+  echoesErrorOverrides,
+  errorText,
   mergeHistoryPage,
   shouldRefreshSelectedSessionHistory,
   type EchoHistoryResponse,
   type EchoSearchHit,
   type EchoSessionItem,
 } from "./echoes-types.js";
+import { t } from "./i18n.js";
 import {
   buildEchoHistoryRequest,
   findKnownEchoSessionItem,
@@ -390,5 +395,80 @@ describe("Item 4: echoes-of-ai direct location params for echoes.history", () =>
     const fromSearch = findKnownEchoSessionItem(standaloneItem.echoKey, sources);
     assert.equal(fromSearch?.echoKey, standaloneItem.echoKey);
     assert.equal(fromSearch?.recordId, standaloneItem.recordId);
+  });
+});
+
+describe("V18-27 / V18-28 / V18-56: echoes standalone+relay bucket, attach refresh, and English i18n", () => {
+  it("V18-27 & V18-28: standalone source card covers [standalone, relay] across view/sync/clear and attach switch refreshes list", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const uiSrcDir = existsSync(join(here, "EchoesApp.tsx")) ? here : resolve(here, "../../../ui/src");
+    const sourcesSrc = readFileSync(resolve(uiSrcDir, "components/SourcesTab.tsx"), "utf8");
+    const sessionsSrc = readFileSync(resolve(uiSrcDir, "components/SessionsTab.tsx"), "utf8");
+    const appSrc = readFileSync(resolve(uiSrcDir, "EchoesApp.tsx"), "utf8");
+
+    assert.match(sourcesSrc, /kind === "standalone" \? \["standalone", "relay"\] : \[kind\]/);
+    assert.match(sourcesSrc, /sourceKinds:\s*kinds/);
+    assert.match(sessionsSrc, /id:\s*"sourceKind"[^}]*multiple:\s*true/);
+    assert.match(sessionsSrc, /activeSourceKinds\.includes\(g\.sourceKind\)/);
+    assert.match(appSrc, /sourceKind:\s*target\.kind === "standalone" \? \["standalone", "relay"\] : \[target\.kind\]/);
+    assert.match(appSrc, /setSelectedKey\(key\);\s*if \(key !== params\.echoKey\) \{\s*void loadList\(\);/);
+  });
+
+  it("V18-56: error overrides, outcome notices, and EchoesApp/SourcesTab toasts localize cleanly in English with zero CJK leaks", () => {
+    const prev = i18n.get();
+    try {
+      i18n.set("en");
+      const overrides = echoesErrorOverrides();
+      assert.equal(typeof overrides.RECORD_NOT_FOUND, "string");
+      assert.equal(typeof overrides.PERMISSION_DENIED, "string");
+      assert.doesNotMatch(String(overrides.RECORD_NOT_FOUND), /[\u4e00-\u9fff「」（）。]/);
+      assert.doesNotMatch(String(overrides.PERMISSION_DENIED), /[\u4e00-\u9fff「」（）。]/);
+      assert.doesNotMatch(errorText(new Error("session has no readable log")), /[\u4e00-\u9fff「」（）。]/);
+      assert.doesNotMatch(errorText(new Error("EACCES permission denied")), /[\u4e00-\u9fff「」（）。]/);
+
+      const started = buildOutcomeNotice(t("echoes.outcome.attachedNative", "接管外部原生会话"), {
+        targetId: "codex-cli",
+        sessionId: "sess-1",
+        nativeSessionId: "nat-1",
+        recordId: "rec-1",
+        accepted: true,
+        complete: false,
+        started: true,
+        closed: false,
+      });
+      assert.doesNotMatch(`${started.title ?? ""} ${started.text}`, /[\u4e00-\u9fff「」（）：。]/);
+
+      const doneWarn = buildOutcomeNotice(t("echoes.outcome.handoff", "交接会话"), {
+        targetId: "codex-cli",
+        sessionId: "sess-2",
+        nativeSessionId: "nat-2",
+        recordId: "rec-2",
+        accepted: true,
+        complete: true,
+        replyText: "Done",
+        closed: false,
+      });
+      assert.doesNotMatch(`${doneWarn.title ?? ""} ${doneWarn.text}`, /[\u4e00-\u9fff「」（）：。]/);
+
+      const samples = [
+        t("echoes.sources.corruptTitle", "本地全文索引异常"),
+        t("echoes.continue.deliveryUncertain", "这次续接没有收到确认，暂时无法判断是否已送达。请先打开原会话查看，确认没收到再重试。"),
+        t("echoes.continue.bgFailed", "后台续接未能完成：{error}", { error: "timeout" }),
+        t("echoes.continue.bgDone", "后台会话回合已完成，已刷新历史记录。"),
+        t("echoes.meta.saved", "已保存会话标签/备注。"),
+        t("echoes.distill.limitWarn", "单次知识提炼最多勾选 {max} 条会话，已按上限截取。", { max: 8 }),
+        t("echoes.distill.identityRequired", "请先选择用于执行知识提炼的身份。"),
+        t("echoes.distill.dispatched", "已派发知识提炼任务（后台生成草稿中）…"),
+        t("echoes.distill.cancelled", "已取消本次知识提炼。"),
+        t("echoes.knowledge.savedTitle", "已沉淀开放知识"),
+        t("echoes.relay.jumpTitle", "已转入多身份工作台续聊"),
+        t("echoes.relay.standaloneTitle", "接力线程已创建，请在主窗打开"),
+      ];
+      for (const s of samples) {
+        assert.doesNotMatch(s, /[\u4e00-\u9fff「」（）：。]/, `English echoes string leaked CJK: ${s}`);
+      }
+    } finally {
+      i18n.set(prev);
+    }
   });
 });
