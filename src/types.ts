@@ -188,6 +188,7 @@ export interface EchoSessionItem extends SessionRecordSummary {
   note?: string;
   indexed: boolean;
   snippet?: string;
+  indexTruncated?: boolean;
 }
 
 export interface EchoSourcesConfig {
@@ -219,6 +220,7 @@ export interface EchoIndexEntry {
   updatedAt?: string;
   indexedAt: string;
   textVersion?: number;
+  truncated?: boolean;
   snippet: string;
   text: string;
 }
@@ -293,6 +295,7 @@ export interface EchoSearchHit {
   tags: string[];
   snippet: string;
   matchField: "title" | "tag" | "note" | "content";
+  indexTruncated?: boolean;
   createdAt?: string;
   updatedAt?: string;
   /** Cache-only sibling generation summaries needed by the UI to rebuild the complete chain when live items lack them. */

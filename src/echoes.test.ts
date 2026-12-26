@@ -15,7 +15,7 @@ import type { EchoesAutoIndexOptions } from "./auto-indexer.js";
 import { createEchoesOfAiPlugin, echoesOfAiPlugin } from "./plugin.js";
 import { groupSessionGenerations } from "./session-generations.js";
 import { extractPlainText } from "./search.js";
-import { EchoesStore } from "./store.js";
+import { EchoesStore, MAX_INDEX_TEXT_CHARS } from "./store.js";
 import type { EchoCatalogResponse, EchoContinueResponse, EchoHandoffToRelayResponse, EchoHistorianConfigResponse, EchoHistoryResponse, EchoIndexState, EchoListResponse,
   EchoSearchResponse, EchoTurnOutcome, EchoSourcesStatusResponse, HandoffPreviewResponse } from "./types.js";
 
@@ -214,6 +214,94 @@ test("an unchanged legacy history is indexed once with searchable communication 
   assert.deepEqual(result.hits.map(hit => [hit.echoKey, hit.matchField]), [["rec:r-a", "content"]]);
   assert.equal((await f.call<{ skipped: number }>("index.sync")).skipped, 1);
   assert.equal(f.requests.filter(request => request.method === "sessions.history").length, 1);
+});
+
+test("M-33 upgrades a v2 index and finds the first turn across history pages", async t => {
+  const record = { ...WORKSPACE, updatedAt: "2026-10-04T12:00:00Z" };
+  const query = "unique opening question";
+  const texts = Array.from({ length: 120 }, (_, n) => n === 0 ? query : `answer ${n}`);
+  const messages = texts.map((text, n) => message(`m-${n}`, text));
+  const f = await fixture(t, [record], (method, { limit, beforeId }) => {
+    assert.equal(method, "sessions.history");
+    const end = beforeId ? messages.findIndex(({ id }) => id === beforeId) : messages.length;
+    const start = Math.max(0, end - Number(limit));
+    return { messages: messages.slice(start, end), oldestId: messages[start].id, truncated: start > 0 };
+  });
+  const indexFile = join(f.dataDir, "index.json");
+  await mkdir(f.dataDir, { recursive: true });
+  await writeFile(indexFile, JSON.stringify({ specVersion: "1", entries: {
+    "rec:r-a": { ...record, echoKey: "rec:r-a", textVersion: 2, indexedAt: record.updatedAt, text: "answer 119", snippet: "answer 119" },
+  } }));
+  const before = await f.call<EchoSearchResponse>("search", { query: "answer 119" });
+  assert.deepEqual(before.hits.map(({ echoKey }) => echoKey), ["rec:r-a"]);
+  assert.deepEqual(before.warnings ?? [], []);
+
+  assert.deepEqual(await f.call("index.sync"), { synced: 1, skipped: 0, failed: 0, warnings: [] });
+  assert.deepEqual(f.requests.filter(({ method }) => method === "sessions.history").map(({ params }) => params), [
+    { recordId: "r-a", limit: 100, preferOffline: true },
+    { recordId: "r-a", limit: 100, beforeId: "m-20", preferOffline: true },
+  ]);
+  const entry = JSON.parse(await readFile(indexFile, "utf8")).entries["rec:r-a"];
+  assert.deepEqual([entry.textVersion, entry.truncated, entry.snippet], [3, false, query]);
+  assert.equal(entry.text, texts.join("\n"));
+  for (const result of [
+    await f.call<EchoSearchResponse>("search", { query }),
+    await f.call<EchoSearchResponse>("searchWorkspace", { workspaceId: record.workspaceId, query }, GROUPS),
+  ]) {
+    assert.deepEqual(result.hits.map(hit => [hit.echoKey, hit.matchField, Object.hasOwn(hit, "indexTruncated")]),
+      [["rec:r-a", "content", false]]);
+  }
+});
+
+test("M-33 keeps the latest text under the character budget and exposes truncation", async t => {
+  const records = [WORKSPACE];
+  const f = await fixture(t, records, method => {
+    assert.equal(method, "sessions.history");
+    return {
+      messages: [message("oldest", "discarded opening"), message("boundary", "a".repeat(MAX_INDEX_TEXT_CHARS)), message("last", "latest retained")],
+      truncated: false,
+    };
+  });
+  await f.call("index.sync");
+  const entry = JSON.parse(await readFile(join(f.dataDir, "index.json"), "utf8")).entries["rec:r-a"];
+  assert.equal(entry.truncated, true);
+  assert.equal(entry.text.length, MAX_INDEX_TEXT_CHARS);
+  assert.match(entry.text, /^a+\nlatest retained$/);
+  assert.equal(Reflect.get((await f.call<EchoListResponse>("list")).items[0], "indexTruncated"), true);
+  assert.equal((await f.call<EchoSearchResponse>("search", { query: "discarded opening" })).hits.length, 0);
+  const query = { query: "latest retained" };
+  assert.equal(Reflect.get((await f.call<EchoSearchResponse>("search", query)).hits[0], "indexTruncated"), true);
+  records.length = 0;
+  const [cached] = (await f.call<EchoSearchResponse>("search", query)).hits;
+  assert.deepEqual([cached.echoKey, Reflect.get(cached, "indexTruncated")], ["rec:r-a", true]);
+});
+
+test("M-33 history indexing stops on missing, stalled, looping or duplicate pages and at the page budget", async t => {
+  const row = (id: string) => message(id, `content ${id}`);
+  for (const [name, cursors, ids] of [
+    ["missing", [undefined], ["a"]],
+    ["stalled", ["a", "a"], ["a", "b"]],
+    ["looping", ["a", "b", "a"], ["a", "b", "c"]],
+    ["duplicate", ["a", "b"], ["a", "a"]],
+    ["page budget", Array.from({ length: 20 }, (_, n) => `cursor-${n}`), Array.from({ length: 20 }, (_, n) => `m-${n}`)],
+  ] as const) {
+    await t.test(name, async sub => {
+      let pages = 0;
+      const f = await fixture(sub, [WORKSPACE], (method, { beforeId }) => {
+        assert.equal(method, "sessions.history");
+        assert.ok(pages < cursors.length, "pagination must stop");
+        assert.equal(beforeId, cursors[pages - 1]);
+        const messages = [row(ids[pages])];
+        return { messages, oldestId: cursors[pages++], truncated: true };
+      });
+      assert.deepEqual(await f.call("index.sync"), { synced: 1, skipped: 0, failed: 0, warnings: [] });
+      assert.equal(pages, cursors.length);
+      const entry = JSON.parse(await readFile(join(f.dataDir, "index.json"), "utf8")).entries["rec:r-a"];
+      assert.equal(entry.truncated, true);
+      assert.equal(entry.text, [...new Set(ids)].reverse().map(id => `content ${id}`).join("\n"));
+      assert.equal(Reflect.get((await f.call<EchoSearchResponse>("search", { query: "content" })).hits[0], "indexTruncated"), true);
+    });
+  }
 });
 
 test("I-5 scoped context and search enforce workspace and caller authority", async (t) => {

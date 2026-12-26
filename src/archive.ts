@@ -15,7 +15,7 @@ import {
 import { readCatalog, readGroup, readUserTagsFile, readWorkspaceFile, resolveResourceUserTags, resolveWorkspaceArchived, type Harness, type WorkspaceEntry } from "@hikoo-core/ai-scroll-spec";
 import type { z } from "@hikoo-core/ai-tide-core";
 import { EchoesAutoIndexer, type EchoesAutoIndexerContext } from "./auto-indexer.js";
-import { extractPlainText, INDEX_TEXT_VERSION, isRecordEnabled, matchesTagFilter, rankSearchHits } from "./search.js";
+import { createIndexText, INDEX_TEXT_VERSION, isRecordEnabled, matchesTagFilter, rankSearchHits } from "./search.js";
 import { groupSessionGenerations } from "./session-generations.js";
 import { compareIndexRetention, sessionMeta, type EchoesStore } from "./store.js";
 import {
@@ -49,6 +49,9 @@ function indexStats(entries: readonly EchoIndexEntry[]) {
 }
 
 type ListInput = z.infer<typeof listInputSchema>;
+const INDEX_HISTORY_PAGE_SIZE = 100;
+const MAX_INDEX_HISTORY_PAGES = 20;
+const MAX_INDEX_MESSAGES = INDEX_HISTORY_PAGE_SIZE * MAX_INDEX_HISTORY_PAGES;
 export const RELAY_PLUGIN = "hikoo.as-ai-has-written";
 export const RELAY_IMPORT = "relay.importHandoff";
 
@@ -262,6 +265,7 @@ export class EchoesArchive {
         ...(entry?.note ? { note: entry.note } : {}),
         indexed: Boolean(indexed),
         ...(indexed?.snippet ? { snippet: indexed.snippet } : {}),
+        ...(indexed?.truncated === true ? { indexTruncated: true } : {}),
       });
     }
 
@@ -490,8 +494,35 @@ export class EchoesArchive {
   }
 
   async readIndexEntry(item: EchoSessionItem): Promise<EchoIndexEntry> {
-    const hist = await this.invokeRuntimeHistory({ ...this.buildPayloadForItem(item), limit: 40 });
-    const { text, snippet } = extractPlainText(hist.messages);
+    const basePayload = this.buildPayloadForItem(item);
+    const seenMessageIds = new Set<string>();
+    const seenCursors = new Set<string>();
+    const index = createIndexText();
+    let beforeId: string | undefined;
+    let truncated = false;
+    historyPages: for (let page = 0; page < MAX_INDEX_HISTORY_PAGES; page++) {
+      const hist = await this.invokeRuntimeHistory({
+        ...basePayload, preferOffline: true, limit: INDEX_HISTORY_PAGE_SIZE, ...(beforeId !== undefined ? { beforeId } : {}),
+      });
+      const seenBefore = seenMessageIds.size;
+      for (let i = hist.messages.length - 1; i >= 0; i--) {
+        const message = hist.messages[i];
+        if (seenMessageIds.has(message.id)) continue;
+        if (seenMessageIds.size === MAX_INDEX_MESSAGES || !index.prepend(message)) {
+          truncated = true;
+          break historyPages;
+        }
+        seenMessageIds.add(message.id);
+      }
+      const noNewMessages = seenMessageIds.size === seenBefore;
+      truncated = hist.truncated || (page > 0 && noNewMessages);
+      if (!truncated || noNewMessages || index.full || seenMessageIds.size === MAX_INDEX_MESSAGES) break;
+      const { oldestId } = hist;
+      if (!oldestId || seenCursors.has(oldestId)) break;
+      seenCursors.add(oldestId);
+      beforeId = oldestId;
+    }
+    const { text, snippet } = index.finish();
     return {
       echoKey: item.echoKey,
       sourceKind: item.sourceKind,
@@ -507,6 +538,7 @@ export class EchoesArchive {
       ...(item.updatedAt ? { updatedAt: item.updatedAt } : {}),
       indexedAt: new Date().toISOString(),
       textVersion: INDEX_TEXT_VERSION,
+      truncated,
       snippet,
       text,
     };

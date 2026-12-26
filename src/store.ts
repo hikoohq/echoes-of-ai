@@ -63,6 +63,7 @@ const storedIndexEntrySchema = z.object({
   updatedAt: z.string().optional(),
   indexedAt: z.string().min(1),
   textVersion: z.number().int().positive().optional(),
+  truncated: z.boolean().optional(),
   snippet: z.string().default(""),
   text: z.string().default(""),
 });
@@ -293,6 +294,7 @@ export class EchoesStore {
         ...(item.updatedAt ? { updatedAt: item.updatedAt } : {}),
         indexedAt: item.indexedAt,
         ...(item.textVersion !== undefined ? { textVersion: item.textVersion } : {}),
+        ...(item.truncated !== undefined ? { truncated: item.truncated } : {}),
         snippet: item.snippet.slice(0, 280),
         text,
       };

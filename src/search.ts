@@ -3,7 +3,7 @@ import { groupSessionGenerations } from "./session-generations.js";
 import { MAX_INDEX_TEXT_CHARS } from "./store.js";
 import { buildEchoKey, matchesSourceKind, type EchoIndexEntry, type EchoMetaEntry, type EchoSearchHit, type EchoSessionItem, type EchoSourcesConfig, type SourceFilter } from "./types.js";
 
-export const INDEX_TEXT_VERSION = 2;
+export const INDEX_TEXT_VERSION = 3;
 
 export function isRecordEnabled(record: Pick<SessionRecordSummary, "sourceKind" | "workspaceId" | "targetId">, sources: EchoSourcesConfig): boolean {
   if (record.sourceKind === "standalone" || record.sourceKind === "relay") return sources.includeStandalone;
@@ -32,32 +32,57 @@ function communicationText(name: string, input?: string): string {
   }
 }
 
-export function extractPlainText(messages: readonly HarnessMessage[]): { text: string; snippet: string } {
+function partText(part: HarnessMessage["parts"][number]): string {
+  if (part.type === "text" || part.type === "reasoning" || part.type === "notice") return part.text.trim();
+  if (part.type === "tool") return [part.name, part.title, communicationText(part.name, part.input)].filter(Boolean).join(" ").trim();
+  if (part.type === "patch") return part.files.join(" ");
+  return "";
+}
+
+// Consume newest messages first for the budget, then present the retained text in chronological order.
+export function createIndexText() {
   const chunks: string[] = [];
   let snippet = "";
   let total = 0;
-  for (const message of messages) {
-    for (const part of message.parts) {
-      let piece = "";
-      if (part.type === "text" || part.type === "reasoning" || part.type === "notice") {
-        piece = part.text.trim();
-      } else if (part.type === "tool") {
-        piece = [part.name, part.title, communicationText(part.name, part.input)].filter(Boolean).join(" ").trim();
-      } else if (part.type === "patch" && part.files.length > 0) {
-        piece = part.files.join(" ");
+  return {
+    get full(): boolean { return total >= MAX_INDEX_TEXT_CHARS; },
+    prepend(message: HarnessMessage): boolean {
+      const lines: string[] = [];
+      let firstText = "";
+      let fits = true;
+      for (const part of message.parts) {
+        const piece = partText(part);
+        if (!piece) continue;
+        const separator = total > 0 ? 1 : 0;
+        const remaining = MAX_INDEX_TEXT_CHARS - total - separator;
+        const clipped = piece.slice(0, Math.max(remaining, 0));
+        if (clipped) {
+          lines.push(clipped);
+          total += separator + clipped.length;
+          if (!firstText && part.type === "text") firstText = clipped.replace(/\s+/g, " ").slice(0, 200);
+        }
+        if (clipped.length < piece.length) {
+          fits = false;
+          break;
+        }
       }
-      if (!piece) continue;
-      if (!snippet && part.type === "text") snippet = piece.replace(/\s+/g, " ").slice(0, 200);
-      const remaining = MAX_INDEX_TEXT_CHARS - total;
-      if (remaining <= 0) break;
-      const clipped = piece.length > remaining ? piece.slice(0, remaining) : piece;
-      chunks.push(clipped);
-      total += clipped.length + 1;
-    }
-    if (total >= MAX_INDEX_TEXT_CHARS) break;
+      if (lines.length) chunks.push(lines.join("\n"));
+      if (firstText) snippet = firstText;
+      return fits;
+    },
+    finish(): { text: string; snippet: string } {
+      const text = [...chunks].reverse().join("\n");
+      return { text, snippet: snippet || text.replace(/\s+/g, " ").slice(0, 200) };
+    },
+  };
+}
+
+export function extractPlainText(messages: readonly HarnessMessage[]): { text: string; snippet: string } {
+  const index = createIndexText();
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (!index.prepend(messages[i])) break;
   }
-  const text = chunks.join("\n");
-  return { text, snippet: snippet || text.replace(/\s+/g, " ").slice(0, 200) };
+  return index.finish();
 }
 
 export function buildExcerpt(text: string, queryLower: string): string {
@@ -137,6 +162,7 @@ export function rankSearchHits(params: SourceFilter & {
       ...(entryMeta?.note ? { note: entryMeta.note } : {}),
       indexed: true,
       ...(entry.snippet ? { snippet: entry.snippet } : {}),
+      ...(entry.truncated === true ? { indexTruncated: true } : {}),
     });
   }
 
@@ -180,6 +206,7 @@ export function rankSearchHits(params: SourceFilter & {
       tags: item.tags,
       snippet,
       matchField,
+      ...(indexed?.truncated === true ? { indexTruncated: true } : {}),
       ...(item.createdAt ? { createdAt: item.createdAt } : {}),
       ...(item.updatedAt ? { updatedAt: item.updatedAt } : {}),
     };
