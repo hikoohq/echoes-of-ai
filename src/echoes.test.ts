@@ -1031,6 +1031,51 @@ async function assertQuietScans(f: EchoFixture, changes: ReturnType<typeof obser
   assert.deepEqual([after.ino, after.mtimeMs], [saved.ino, saved.mtimeMs]);
 }
 
+test("W4-34 untimestamped native history is refreshed manually and once per automatic interval", { timeout: 10_000 }, async t => {
+  const start = Date.now(), intervalMs = 60_000;
+  t.mock.timers.enable({ apis: ["Date"], now: start });
+  const dated = { ...NATIVE, nativeSessionId: "dated", updatedAt: "2026-01-01T00:00:00Z" };
+  let text = "first native passage";
+  const f = await indexingFixture(t, [NATIVE, dated], { intervalMs }, (method, params) => {
+    assert.equal(method, "sessions.history");
+    return { messages: [message("m", params.nativeSessionId === NATIVE.nativeSessionId ? text : "dated passage")],
+      truncated: false, source: "offline", nodeId: "local" };
+  });
+  const changes = observeIndex(f);
+  const search = (query: string) => f.call<EchoSearchResponse>("search", { query });
+  assert.deepEqual(await f.call("index.sync"), { synced: 2, skipped: 0, failed: 0, warnings: [] });
+  text = "manual continuation";
+  assert.deepEqual(await f.call("index.sync"), { synced: 1, skipped: 1, failed: 0, warnings: [] });
+  assert.equal((await search(text)).hits[0]?.nativeSessionId, NATIVE.nativeSessionId);
+  text = "periodic continuation";
+  await assertQuietScans(f, changes, 1);
+  const reads = requestCount(f, "sessions.history");
+  t.mock.timers.setTime(start + intervalMs);
+  scan(f);
+  await waitFor(() => changes.some(({ indexState, indexChanged }) => indexChanged && indexState.mode === "auto"), "untimestamped native history refreshed");
+  assert.equal(requestCount(f, "sessions.history"), reads + 1);
+  assert.equal((await search(text)).hits[0]?.nativeSessionId, NATIVE.nativeSessionId);
+});
+
+test("W4-35 pure attachments are indexed by filename and media type with a readable excerpt", async t => {
+  const record = { ...SOLO, updatedAt: "2026-01-01T00:00:00Z" };
+  const f = await fixture(t, [record], () => ({
+    messages: [{ id: "attachment", role: "user", parts: [{ type: "file", filename: "meeting.pdf", mimeType: "application/pdf" }] }],
+    truncated: false, source: "offline", nodeId: "local",
+  }));
+  await mkdir(f.dataDir, { recursive: true });
+  await writeFile(join(f.dataDir, "index.json"), JSON.stringify({ specVersion: "1", entries: {
+    "rec:r-solo": { ...record, echoKey: "rec:r-solo", indexedAt: record.updatedAt, textVersion: 2, text: "", snippet: "" },
+  } }));
+  assert.deepEqual(await f.call("index.sync"), { synced: 1, skipped: 0, failed: 0, warnings: [] });
+  for (const query of ["meeting.pdf", "application/pdf"]) {
+    const { hits } = await f.call<EchoSearchResponse>("search", { query });
+    assert.equal(hits.length, 1);
+    assert.match(hits[0].snippet ?? "", /meeting\.pdf application\/pdf/);
+  }
+  assert.deepEqual(await f.call("index.sync"), { synced: 0, skipped: 1, failed: 0, warnings: [] });
+});
+
 test("a new session without updatedAt replaces the oldest entry in a full index", async (t) => {
   const records = rowsWithCreatedAt(500);
   const f = await indexingFixture(t, records);

@@ -34,9 +34,11 @@ function emptyResult(): IndexSyncResult {
   return { synced: 0, skipped: 0, failed: 0, warnings: [] };
 }
 
-function unchanged(item: EchoSessionItem, previous: EchoIndexEntry | undefined): boolean {
+function unchanged(item: EchoSessionItem, previous: EchoIndexEntry | undefined, nativeRefreshCutoff?: number): boolean {
   if (!previous || previous.sourceKind !== item.sourceKind || previous.textVersion !== INDEX_TEXT_VERSION) return false;
   if (item.updatedAt) return previous.updatedAt === item.updatedAt;
+  if (item.sourceKind === "native" &&
+      (nativeRefreshCutoff === undefined || !(Date.parse(previous.indexedAt ?? "") > nativeRefreshCutoff))) return false;
   return !item.active && previous.updatedAt === undefined && previous.createdAt === item.createdAt;
 }
 
@@ -237,6 +239,7 @@ export class EchoesAutoIndexer {
       if (state.timedOut) return result;
       const automatic = mode === "auto";
       const now = Date.now();
+      const nativeRefreshCutoff = automatic ? now - this.options.intervalMs : undefined;
       const retained = Object.values(state.index);
       const cutoff = automatic && retained.length >= MAX_INDEX_ENTRIES
         ? retained.sort(compareIndexRetention)[MAX_INDEX_ENTRIES - 1]
@@ -247,7 +250,7 @@ export class EchoesAutoIndexer {
       const pending = state.items.slice(0, MAX_INDEX_ENTRIES).filter((item) => {
         const prev = state.index[item.echoKey];
         const failure = this.failedCooldown.get(item.echoKey);
-        if (!input.force && !this.dirtyVersions.has(item.echoKey) && unchanged(item, prev)) {
+        if (!input.force && !this.dirtyVersions.has(item.echoKey) && unchanged(item, prev, nativeRefreshCutoff)) {
           result.skipped++;
           return false;
         }

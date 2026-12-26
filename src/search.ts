@@ -36,6 +36,7 @@ function partText(part: HarnessMessage["parts"][number]): string {
   if (part.type === "text" || part.type === "reasoning" || part.type === "notice") return part.text.trim();
   if (part.type === "tool") return [part.name, part.title, communicationText(part.name, part.input)].filter(Boolean).join(" ").trim();
   if (part.type === "patch") return part.files.join(" ");
+  if (part.type === "file") return [part.filename, part.mimeType].filter(Boolean).join(" ").trim();
   return "";
 }
 
