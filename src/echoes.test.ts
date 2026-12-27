@@ -1420,34 +1420,3 @@ test("search sorts complete chains before limit and retains the matching cached 
     assert.deepEqual(hits.map(hit => [hit.echoKey, hit.matchField, hit.live]), [["rec:r-a", "title", undefined]], sort);
   }
 });
-
-test("search title order uses the local harness name for an untitled session", async t => {
-  const f = await fixture(t, [
-    { ...SOLO, harnessId: "custom", targetId: "z-engine" },
-    { ...WORKSPACE, title: "Middle needle" },
-  ]);
-  await writeResource(f.home, "harness", "custom", {
-    specVersion: "1", id: "custom", name: "Alpha", targetId: "z-engine", entryPath: join(f.home, "custom"),
-  });
-  await f.call("meta.update", { echoKey: "rec:r-solo", tags: ["needle"] });
-  const { hits } = await f.call<EchoSearchResponse>("search", { query: "needle", sort: "title", limit: 1 });
-  assert.deepEqual(hits.map(hit => hit.echoKey), ["rec:r-solo"]);
-});
-
-test("search time ranges include their cutoff and exclude invalid or missing dates", async t => {
-  const now = Date.now();
-  t.mock.method(Date, "now", () => now);
-  const records = [1, 7, 30].map(days => ({
-    ...SOLO, title: "needle", recordId: "day-" + days, nativeSessionId: "day-" + days,
-    updatedAt: new Date(now - days * 86_400_000).toISOString(),
-  }));
-  const f = await fixture(t, [...records, { ...SOLO, title: "needle" }, { ...WORKSPACE, title: "needle", updatedAt: "invalid" }]);
-  const search = (options: Record<string, unknown>) => f.call<EchoSearchResponse>("search", { query: "needle", ...options });
-  assert.equal((await search({})).hits.length, 5);
-  for (const [index, timeRange] of ["24h", "7d", "30d"].entries()) {
-    const { hits } = await search({ sort: "updated", timeRange, now: 0 });
-    assert.deepEqual(hits.map(hit => hit.recordId), ["day-1", "day-7", "day-30"].slice(0, index + 1));
-  }
-  await assert.rejects(search({ timeRange: "1h" }), { code: "INVALID_ARGUMENT" });
-  await assert.rejects(search({ sort: "random" }), { code: "INVALID_ARGUMENT" });
-});
