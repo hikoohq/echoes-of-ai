@@ -8,6 +8,7 @@ export type {
   EchoListResponse,
   EchoMetaEntry,
   EchoSearchHit,
+  EchoSearchInput,
   EchoSearchResponse,
   EchoSessionItem,
   EchoSourcesConfig,

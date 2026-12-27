@@ -404,6 +404,7 @@ export const SessionsTab = memo(function SessionsTab({
     return sorted;
   }, [
     allGroups,
+    catalog,
     groupByEchoKey,
     itemsByKey,
     searchHits,

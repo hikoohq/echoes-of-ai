@@ -96,6 +96,7 @@ import {
 } from "./echoes-session-display.js";
 import { t } from "./i18n.js";
 import { buildEchoHistoryRequest, findKnownEchoSessionItem } from "./echoes-history-request.js";
+import { buildEchoSearchDepsKey, buildEchoSearchRequest } from "./echoes-search-request.js";
 import {
   BACKGROUND_INDEX_REFRESH_MS,
   createEchoesRefreshScheduler,
@@ -348,10 +349,13 @@ export function EchoesApp() {
   }, [activeTab, setActiveTab, surface]);
 
   const sourceKindFilters = (filterState.values.sourceKind ?? []).filter(Boolean) as SourceKind[];
-  const sourceKindKey = sourceKindFilters.join(",");
   const targetIdFilter = filterState.values.targetId?.[0] ?? "";
   const workspaceIdFilter = filterState.values.workspaceId?.[0] ?? "";
   const tagsKey = (filterState.values.tags ?? []).join("\u0000");
+  const timeRangeFilter = filterState.values.timeRange?.[0] ?? "";
+  const searchDepsKey = useMemo(() => buildEchoSearchDepsKey(filterState), [filterState]);
+  const searchRequestRef = useRef<ReturnType<typeof buildEchoSearchRequest>>(null);
+  searchRequestRef.current = buildEchoSearchRequest(filterState, 100);
 
   const loadSourcesStatus = useCallback(async (options?: { quiet?: boolean }) => {
     if (!bridge) return;
@@ -821,39 +825,23 @@ export function EchoesApp() {
   });
 
   useEffect(() => {
-    const trimmed = filterState.query.trim();
-    const depsKey = `${trimmed}\u0001${sourceKindKey}\u0001${workspaceIdFilter}\u0001${targetIdFilter}\u0001${tagsKey}`;
-    const sameCriteria = depsKey === lastSearchDepsKeyRef.current;
-    lastSearchDepsKeyRef.current = depsKey;
+    const request = searchRequestRef.current;
+    const sameCriteria = searchDepsKey === lastSearchDepsKeyRef.current;
+    lastSearchDepsKeyRef.current = searchDepsKey;
     const quiet = sameCriteria && searchRev === quietSearchRevRef.current;
-    if (!bridge || !trimmed) {
+    if (!bridge || !request) {
       searchSeqRef.current += 1;
       setSearchHits(null);
       return;
     }
     const seq = ++searchSeqRef.current;
-    const tags = tagsKey ? tagsKey.split("\u0000") : [];
-    const activeSourceKinds = sourceKindKey ? (sourceKindKey.split(",") as SourceKind[]) : [];
     const timer = window.setTimeout(() => {
       if (!isPageVisible()) {
         scheduleRefresh({ search: true, quiet });
         return;
       }
       void bridge
-        .invoke<EchoSearchResponse>("echoes.search", {
-          query: trimmed,
-          // Server performs complete-group filtering & per-group best-hit dedupe before applying limit,
-          // so passing all active filter facets prevents high-volume unmatched groups from crowding out results.
-          ...(activeSourceKinds.length > 1
-            ? { sourceKinds: activeSourceKinds }
-            : activeSourceKinds.length === 1
-              ? { sourceKind: activeSourceKinds[0] }
-              : {}),
-          ...(workspaceIdFilter ? { workspaceId: workspaceIdFilter } : {}),
-          ...(targetIdFilter ? { targetId: targetIdFilter } : {}),
-          ...(tags.length > 0 ? { tags } : {}),
-          limit: 100,
-        })
+        .invoke<EchoSearchResponse>("echoes.search", request)
         .then((res) => {
           if (seq !== searchSeqRef.current) return;
           setSearchHits(res.hits);
@@ -864,7 +852,7 @@ export function EchoesApp() {
         });
     }, 180);
     return () => window.clearTimeout(timer);
-  }, [bridge, filterState.query, sourceKindKey, workspaceIdFilter, targetIdFilter, tagsKey, searchRev, toast]);
+  }, [bridge, searchDepsKey, searchRev, toast]);
 
   const loadHistory = useCallback(
     async (echoKey: string, beforeId?: string) => {
@@ -1892,7 +1880,12 @@ export function EchoesApp() {
     [items, sourcesLoaded, sourcesStatus.index.totalEntries],
   );
   const hasActiveSessionFilter = Boolean(
-    sourceKindFilters.length > 0 || workspaceIdFilter || targetIdFilter || tagsKey || filterState.query.trim(),
+    sourceKindFilters.length > 0 ||
+      workspaceIdFilter ||
+      targetIdFilter ||
+      tagsKey ||
+      timeRangeFilter ||
+      filterState.query.trim(),
   );
   const echoesEmpty =
     loadedOnce &&
