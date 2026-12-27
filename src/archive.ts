@@ -30,12 +30,12 @@ import {
   type EchoIndexSyncInput,
   type EchoListResponse,
   type EchoMetaEntry,
+  type EchoSearchInput,
   type EchoSearchResponse,
   type EchoSessionItem,
   type EchoSourcesConfig,
   type EchoSourcesStatusResponse,
   type EchoWarning,
-  type SourceFilter,
   type historyInputSchema,
   type listInputSchema,
 } from "./types.js";
@@ -56,6 +56,7 @@ export const RELAY_PLUGIN = "hikoo.as-ai-has-written";
 export const RELAY_IMPORT = "relay.importHandoff";
 
 interface LoadedListState extends EchoListResponse {
+  harnesses: EchoCatalogResponse["harnesses"];
   records: SessionsListRecordsResult["items"];
   sources: EchoSourcesConfig;
   meta: Record<string, EchoMetaEntry>;
@@ -206,18 +207,18 @@ export class EchoesArchive {
 
   private async loadListState(
     params: ListInput,
-    options: { groupAware?: boolean; nativeLimit?: number; compareItems?: typeof compareIndexRetention } = {},
+    options: { groupAware?: boolean; nativeLimit?: number; compareItems?: typeof compareIndexRetention; includeHarnesses?: boolean } = {},
   ): Promise<LoadedListState> {
     const groupAware = options.groupAware !== false;
     const [sources, notes, indexRead, cat, tagStore] = await Promise.all([
       this.store.readSources(),
       this.store.readMeta(),
       this.store.readIndexSafe(),
-      readCatalog(this.homeDir, ["workspace"]),
+      readCatalog(this.homeDir, options.includeHarnesses ? ["workspace", "harness"] : ["workspace"]),
       readUserTagsFile(this.homeDir),
     ]);
     const index = indexRead.entries;
-    const workspaceNames = new Map(cat.resources.map((w) => [w.id, w.name]));
+    const workspaceNames = new Map(cat.resources.filter(r => r.kind === "workspace").map(w => [w.id, w.name]));
     const meta: Record<string, EchoMetaEntry> = {};
     for (const key of Object.keys(index)) {
       const entry = sessionMeta(tagStore, key, notes[key]);
@@ -314,6 +315,7 @@ export class EchoesArchive {
       warnings,
       sources,
       records: runtime.items,
+      harnesses: cat.resources.filter((r): r is Harness => r.kind === "harness"),
       meta,
       index,
       timedOut: runtime.timedOut,
@@ -446,36 +448,22 @@ export class EchoesArchive {
     return { echoKey: resolvedKey, ...hist, ...(meta ? { meta } : {}) };
   }
 
-  async search(params: SourceFilter & {
-    query: string;
-    workspaceId?: string;
-    memberId?: string;
-    targetId?: string;
-    tag?: string;
-    tags?: string[];
-    limit?: number;
-  }): Promise<EchoSearchResponse> {
+  async search(params: EchoSearchInput & { memberId?: string }): Promise<EchoSearchResponse> {
     // Load full enabled records within invariant sourceKind/workspaceId scope;
     // rankSearchHits merges live + cached generations into complete chains before filtering by targetId/tags & limiting.
     const state = await this.loadListState({
       sourceKind: params.sourceKind,
       sourceKinds: params.sourceKinds ? [...params.sourceKinds] : undefined,
       ...(params.workspaceId ? { workspaceId: params.workspaceId } : {}),
-    }, { nativeLimit: 200 });
+    }, { nativeLimit: 200, includeHarnesses: params.sort === "title" });
     const hits = rankSearchHits({
-      query: params.query,
+      ...params,
       items: state.items,
       records: state.records,
       index: state.index,
       meta: state.meta,
       sources: state.sources,
-      sourceKind: params.sourceKind,
-      sourceKinds: params.sourceKinds,
-      workspaceId: params.workspaceId,
-      memberId: params.memberId,
-      targetId: params.targetId,
-      tag: params.tag,
-      tags: params.tags,
+      harnesses: state.harnesses,
       limit: params.limit ?? 50,
     });
     return { hits, warnings: state.warnings };

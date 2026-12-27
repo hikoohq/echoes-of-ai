@@ -110,8 +110,11 @@ export const searchInputSchema = z.object({
   targetId: hikooIdSchema.optional(),
   tag: nonEmptyStringSchema.optional(),
   tags: z.array(nonEmptyStringSchema).max(20).optional(),
+  timeRange: z.enum(["24h", "7d", "30d"]).optional(),
+  sort: z.enum(["updated", "title"]).optional(),
   limit: z.number().int().min(1).max(100).optional(),
 });
+export type EchoSearchInput = z.infer<typeof searchInputSchema>;
 
 export const indexSyncInputSchema = z.object({
   workspaceId: hikooIdSchema.optional(),
