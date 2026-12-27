@@ -97,6 +97,18 @@ import {
 import { t } from "./i18n.js";
 import { buildEchoHistoryRequest, findKnownEchoSessionItem } from "./echoes-history-request.js";
 import {
+  applyConfirmedMetaToItem,
+  reconcileEchoListWithConfirmedMeta,
+  recordConfirmedEchoMeta,
+  type ConfirmedEchoMetaEntry,
+} from "./echoes-meta-reconcile.js";
+import {
+  buildEchoSearchCriteriaKey,
+  IDLE_ECHO_SEARCH_STATE,
+  resolveEchoSearchView,
+  type EchoSearchState,
+} from "./echoes-search-state.js";
+import {
   BACKGROUND_INDEX_REFRESH_MS,
   createEchoesRefreshScheduler,
   type EchoesPendingRefresh,
@@ -177,7 +189,7 @@ export function EchoesApp() {
   const [loadedOnce, setLoadedOnce] = useState(false);
 
   const [filterState, setFilterState] = useState<FilterState>(EMPTY_FILTER_STATE);
-  const [searchHits, setSearchHits] = useState<EchoSearchHit[] | null>(null);
+  const [searchState, setSearchState] = useState<EchoSearchState>(IDLE_ECHO_SEARCH_STATE);
   const [searchRev, setSearchRev] = useState(0);
 
   const [selectedKey, setSelectedKey] = useState("");
@@ -229,10 +241,10 @@ export function EchoesApp() {
   selectedKeyRef.current = selectedKey;
   const itemsRef = useRef(items);
   itemsRef.current = items;
-  const searchHitsRef = useRef(searchHits);
-  searchHitsRef.current = searchHits;
   const historyRef = useRef(history);
   historyRef.current = history;
+  const metaWriteSeqRef = useRef(0);
+  const confirmedMetaRef = useRef<Map<string, ConfirmedEchoMetaEntry>>(new Map());
   const activeDistillJobIdRef = useRef(activeDistillJobId);
   activeDistillJobIdRef.current = activeDistillJobId;
   const activeTabRef = useRef(activeTab);
@@ -353,6 +365,20 @@ export function EchoesApp() {
   const workspaceIdFilter = filterState.values.workspaceId?.[0] ?? "";
   const tagsKey = (filterState.values.tags ?? []).join("\u0000");
 
+  const currentSearchCriteriaKey = buildEchoSearchCriteriaKey({
+    query: filterState.query,
+    sourceKindKey,
+    workspaceId: workspaceIdFilter,
+    targetId: targetIdFilter,
+    tagsKey,
+  });
+  const activeSearchView = resolveEchoSearchView(searchState, currentSearchCriteriaKey);
+  const searchHits = activeSearchView.hits;
+  const searchError = activeSearchView.error;
+  const searchLoading = activeSearchView.loading;
+  const searchHitsRef = useRef(searchHits);
+  searchHitsRef.current = searchHits;
+
   const loadSourcesStatus = useCallback(async (options?: { quiet?: boolean }) => {
     if (!bridge) return;
     const seq = ++sourcesSeqRef.current;
@@ -392,14 +418,22 @@ export function EchoesApp() {
     if (!bridge) return;
     const seq = ++listSeqRef.current;
     const seenVer = indexEventVersionRef.current;
+    const startMetaSeq = metaWriteSeqRef.current;
     setListLoading(true);
     try {
       // Load full enabled-source records so multi-generation chains stay intact
       // before group-level filtering in SessionsTab (and active note drafts are not unmounted by filters).
       const listRes = await bridge.invoke<EchoListResponse>("echoes.list", {});
       if (seq !== listSeqRef.current) return;
-      setItems(listRes.items);
-      setAllTags(listRes.tags);
+      const reconciled = reconcileEchoListWithConfirmedMeta({
+        items: listRes.items,
+        listTags: listRes.tags,
+        confirmedMeta: confirmedMetaRef.current,
+        requestStartSeq: startMetaSeq,
+      });
+      itemsRef.current = reconciled.items;
+      setItems(reconciled.items);
+      setAllTags(reconciled.tags);
       setWarnings(listRes.warnings);
       if (seenVer === indexEventVersionRef.current && listRes.indexState !== undefined) {
         setIndexState(listRes.indexState);
@@ -522,12 +556,20 @@ export function EchoesApp() {
   const loadPickerSessions = useCallback(async () => {
     if (!bridge) return;
     const seq = ++pickerSeqRef.current;
+    const startMetaSeq = metaWriteSeqRef.current;
     setPickerLoading(true);
     setPickerError(null);
     try {
       const res = await bridge.invoke<EchoListResponse>("echoes.list", {});
       if (seq !== pickerSeqRef.current) return;
-      setPickerSessions(res.items);
+      const reconciled = reconcileEchoListWithConfirmedMeta({
+        items: res.items,
+        listTags: res.tags,
+        confirmedMeta: confirmedMetaRef.current,
+        requestStartSeq: startMetaSeq,
+        pruneSatisfied: false,
+      });
+      setPickerSessions(reconciled.items);
     } catch (err) {
       if (seq === pickerSeqRef.current) setPickerError(errorText(err));
     } finally {
@@ -822,23 +864,40 @@ export function EchoesApp() {
 
   useEffect(() => {
     const trimmed = filterState.query.trim();
-    const depsKey = `${trimmed}\u0001${sourceKindKey}\u0001${workspaceIdFilter}\u0001${targetIdFilter}\u0001${tagsKey}`;
+    const depsKey = buildEchoSearchCriteriaKey({
+      query: filterState.query,
+      sourceKindKey,
+      workspaceId: workspaceIdFilter,
+      targetId: targetIdFilter,
+      tagsKey,
+    });
     const sameCriteria = depsKey === lastSearchDepsKeyRef.current;
     lastSearchDepsKeyRef.current = depsKey;
     const quiet = sameCriteria && searchRev === quietSearchRevRef.current;
     if (!bridge || !trimmed) {
       searchSeqRef.current += 1;
-      setSearchHits(null);
+      setSearchState(IDLE_ECHO_SEARCH_STATE);
       return;
     }
     const seq = ++searchSeqRef.current;
     const tags = tagsKey ? tagsKey.split("\u0000") : [];
     const activeSourceKinds = sourceKindKey ? (sourceKindKey.split(",") as SourceKind[]) : [];
-    const timer = window.setTimeout(() => {
+    if (!sameCriteria) {
+      setSearchState({ criteriaKey: depsKey, hits: null, error: null, loading: true });
+    } else if (!quiet) {
+      setSearchState((prev) => ({
+        criteriaKey: depsKey,
+        hits: prev.criteriaKey === depsKey && !prev.error ? prev.hits : null,
+        error: null,
+        loading: true,
+      }));
+    }
+    const runSearch = () => {
       if (!isPageVisible()) {
         scheduleRefresh({ search: true, quiet });
         return;
       }
+      const startMetaSeq = metaWriteSeqRef.current;
       void bridge
         .invoke<EchoSearchResponse>("echoes.search", {
           query: trimmed,
@@ -856,15 +915,47 @@ export function EchoesApp() {
         })
         .then((res) => {
           if (seq !== searchSeqRef.current) return;
-          setSearchHits(res.hits);
+          const reconciledHits = res.hits.map((hit) => {
+            const confirmed = confirmedMetaRef.current.get(hit.echoKey);
+            if (!confirmed) return hit;
+            const { item } = applyConfirmedMetaToItem(
+              {
+                echoKey: hit.echoKey,
+                sourceKind: hit.sourceKind,
+                targetId: hit.targetId,
+                nativeSessionId: hit.nativeSessionId ?? "",
+                title: hit.title,
+                active: false,
+                nodeId: "local",
+                indexed: true,
+                tags: hit.tags,
+                ...(hit.note ? { note: hit.note } : {}),
+              },
+              confirmed,
+              startMetaSeq,
+            );
+            const nextHit: EchoSearchHit = { ...hit, tags: item.tags };
+            if (item.note !== undefined) nextHit.note = item.note;
+            else delete nextHit.note;
+            return nextHit;
+          });
+          setSearchState({ criteriaKey: depsKey, hits: reconciledHits, error: null, loading: false });
           setWarnings(res.warnings);
         })
         .catch((err) => {
-          if (seq === searchSeqRef.current && !quiet) toast.push({ tone: "error", text: errorText(err) });
+          if (seq !== searchSeqRef.current) return;
+          if (!quiet) toast.push({ tone: "error", text: errorText(err) });
+          setSearchState((prev) => {
+            if (quiet && prev.criteriaKey === depsKey && prev.hits !== null) {
+              return { ...prev, loading: false };
+            }
+            return { criteriaKey: depsKey, hits: null, error: err, loading: false };
+          });
         });
-    }, 180);
+    };
+    const timer = window.setTimeout(runSearch, sameCriteria ? 0 : 180);
     return () => window.clearTimeout(timer);
-  }, [bridge, filterState.query, sourceKindKey, workspaceIdFilter, targetIdFilter, tagsKey, searchRev, toast]);
+  }, [bridge, filterState.query, sourceKindKey, workspaceIdFilter, targetIdFilter, tagsKey, searchRev, scheduleRefresh, toast]);
 
   const loadHistory = useCallback(
     async (echoKey: string, beforeId?: string) => {
@@ -1134,6 +1225,11 @@ export function EchoesApp() {
       const nextTags = patch.tags !== undefined ? (res?.meta?.tags ?? patch.tags) : undefined;
       const updatesNote = patch.note !== undefined;
       const nextNote = updatesNote ? (res?.meta?.note ?? undefined) : undefined;
+      const writeSeq = ++metaWriteSeqRef.current;
+      recordConfirmedEchoMeta(confirmedMetaRef.current, echoKey, writeSeq, {
+        ...(updatesNote ? { note: nextNote ?? null } : {}),
+        ...(nextTags !== undefined ? { tags: nextTags } : {}),
+      });
       const nextItems = itemsRef.current.map((item) => {
         if (item.echoKey !== echoKey) return item;
         const updated: EchoSessionItem = {
@@ -1559,8 +1655,16 @@ export function EchoesApp() {
     void handleSyncScope({ scopeKey: "force", force: true });
   }, [handleSyncScope]);
 
+  const handleRetrySearch = useCallback(() => {
+    if (!filterQueryRef.current.trim()) return;
+    setSearchRev((r) => r + 1);
+  }, []);
+
   const handleRefreshList = useCallback(() => {
     void loadList();
+    if (filterQueryRef.current.trim()) {
+      setSearchRev((r) => r + 1);
+    }
     if (selectedKeyRef.current) {
       void loadHistory(selectedKeyRef.current);
     }
@@ -1637,6 +1741,9 @@ export function EchoesApp() {
       <SessionsTab
         items={items}
         searchHits={searchHits}
+        searchLoading={searchLoading}
+        searchError={searchError}
+        onRetrySearch={handleRetrySearch}
         warnings={warnings}
         allTags={allTags}
         catalog={catalog}
@@ -1691,6 +1798,7 @@ export function EchoesApp() {
       handleLoadMoreHistory,
       handleRefreshHistory,
       handleRefreshList,
+      handleRetrySearch,
       handleSaveMeta,
       handleSelectSession,
       handleSessionNoteDirtyChange,
@@ -1706,7 +1814,9 @@ export function EchoesApp() {
       loadingMore,
       manualSyncBusy,
       mobileView,
+      searchError,
       searchHits,
+      searchLoading,
       selectedIsLive,
       selectedItem,
       selectedKey,

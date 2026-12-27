@@ -8,6 +8,6 @@
     "declaration": false,
     "declarationMap": false
   },
-  "include": ["ui/src/echoes-refresh.test.ts"],
+  "include": ["ui/src/echoes-refresh.test.ts", "ui/src/draft-privacy-w7-08-18.test.ts"],
   "exclude": []
 }

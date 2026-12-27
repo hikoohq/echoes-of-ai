@@ -226,7 +226,7 @@ export const SessionDetailPane = memo(function SessionDetailPane({
     setSaveError(null);
     try {
       await onSaveMeta(patch);
-      metaDraft.commit(submitted, submittedKey);
+      metaDraft.commit(submitted, submittedKey, submitted);
     } catch (err) {
       const msg = errorText(err);
       setSaveError(msg);
