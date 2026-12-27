@@ -28,15 +28,11 @@ import {
   type EchoesPendingRefresh,
 } from "./echoes-refresh-scheduler.js";
 import {
+  applyLocalEchoMetaUpdate,
   buildEchoSearchCriteriaKey,
   IDLE_ECHO_SEARCH_STATE,
   resolveEchoSearchView,
 } from "./echoes-search-state.js";
-import {
-  recordConfirmedEchoMeta,
-  reconcileEchoListWithConfirmedMeta,
-  type ConfirmedEchoMetaEntry,
-} from "./echoes-meta-reconcile.js";
 
 function makeHistory(count: number, startId = 1): EchoHistoryResponse {
   const messages = Array.from({ length: count }, (_, idx) => ({
@@ -505,35 +501,31 @@ describe("V18-27 / V18-28 / V18-56 / B10: echoes standalone+relay bucket and Eng
     const errView = resolveEchoSearchView({ criteriaKey: keyBeta, hits: null, error: "index busy", loading: false }, keyBeta);
     assert.equal(errView.hits, null);
     assert.equal(errView.error, "index busy");
-    assert.equal(resolveEchoSearchView(IDLE_ECHO_SEARCH_STATE, "").active, false);
+    assert.deepEqual(resolveEchoSearchView(IDLE_ECHO_SEARCH_STATE, ""), { hits: null, error: null, loading: false });
   });
 
-  it("W7-18: confirmed note/tag writes override older slow refreshes including explicit clears and prune after newer loads", () => {
-    const confirmed = new Map<string, ConfirmedEchoMetaEntry>();
-    recordConfirmedEchoMeta(confirmed, "rec:1", 2, { note: "confirmed note", tags: ["important"] });
-    recordConfirmedEchoMeta(confirmed, "rec:2", 2, { note: null, tags: [] });
-
+  it("W7-18: local meta patch preserves updates/explicit clears and EchoesApp invalidates in-flight loads then catches up", () => {
     const mk = (echoKey: string, note: string | undefined, tags: string[]): EchoSessionItem => ({
       echoKey, sourceKind: "workspace", targetId: "codex-cli", nodeId: "local", indexed: true, nativeSessionId: "nat-1",
       title: echoKey, updatedAt: "2026-12-27T00:00:00Z", active: false, ...(note !== undefined ? { note } : {}), tags,
     });
-    const staleList = [mk("rec:1", "old", []), mk("rec:2", "stale note", ["old-tag"]), mk("rec:3", "other", ["ok"])];
-    const mergedStale = reconcileEchoListWithConfirmedMeta({
-      items: staleList, listTags: ["old-tag", "ok"], confirmedMeta: confirmed, requestStartSeq: 1, pruneSatisfied: true,
-    });
-    assert.equal(mergedStale.items[0]?.note, "confirmed note");
-    assert.deepEqual(mergedStale.items[0]?.tags, ["important"]);
-    assert.equal(mergedStale.items[1]?.note, undefined);
-    assert.deepEqual(mergedStale.items[1]?.tags, []);
-    assert.equal(mergedStale.items[2]?.note, "other");
-    assert.deepEqual(mergedStale.tags, ["important", "ok"]);
-    assert.equal(confirmed.size, 2);
+    const list = [mk("rec:1", "old", []), mk("rec:2", "stale note", ["old-tag"]), mk("rec:3", "other", ["ok"])];
+    const updated = applyLocalEchoMetaUpdate(list, "rec:1", { updatesNote: true, note: "confirmed note", tags: ["important"] });
+    const cleared = applyLocalEchoMetaUpdate(updated, "rec:2", { updatesNote: true, note: undefined, tags: [] });
+    assert.equal(cleared[0]?.note, "confirmed note");
+    assert.deepEqual(cleared[0]?.tags, ["important"]);
+    assert.equal(cleared[1]?.note, undefined);
+    assert.deepEqual(cleared[1]?.tags, []);
+    assert.equal(cleared[2]?.note, "other");
 
-    const freshList = [mk("rec:1", "server v3", ["synced"]), mk("rec:2", undefined, [])];
-    const mergedFresh = reconcileEchoListWithConfirmedMeta({
-      items: freshList, listTags: ["synced"], confirmedMeta: confirmed, requestStartSeq: 2, pruneSatisfied: true,
-    });
-    assert.equal(mergedFresh.items[0]?.note, "server v3");
-    assert.equal(confirmed.size, 0);
+    const here = dirname(fileURLToPath(import.meta.url));
+    const uiSrcDir = existsSync(join(here, "EchoesApp.tsx")) ? here : resolve(here, "../../../ui/src");
+    const src = readFileSync(resolve(uiSrcDir, "EchoesApp.tsx"), "utf8");
+    const saveIdx = src.indexOf("const handleSaveMeta = useCallback");
+    const saveBlock = src.slice(saveIdx, saveIdx + 2600);
+    assert.match(saveBlock, /listSeqRef\.current \+= 1/);
+    assert.match(saveBlock, /pickerSeqRef\.current \+= 1/);
+    assert.match(saveBlock, /searchSeqRef\.current \+= 1/);
+    assert.match(saveBlock, /void loadList\(\{ quiet: true \}\)/);
   });
 });

@@ -97,12 +97,7 @@ import {
 import { t } from "./i18n.js";
 import { buildEchoHistoryRequest, findKnownEchoSessionItem } from "./echoes-history-request.js";
 import {
-  applyConfirmedMetaToItem,
-  reconcileEchoListWithConfirmedMeta,
-  recordConfirmedEchoMeta,
-  type ConfirmedEchoMetaEntry,
-} from "./echoes-meta-reconcile.js";
-import {
+  applyLocalEchoMetaUpdate,
   buildEchoSearchCriteriaKey,
   IDLE_ECHO_SEARCH_STATE,
   resolveEchoSearchView,
@@ -243,8 +238,6 @@ export function EchoesApp() {
   itemsRef.current = items;
   const historyRef = useRef(history);
   historyRef.current = history;
-  const metaWriteSeqRef = useRef(0);
-  const confirmedMetaRef = useRef<Map<string, ConfirmedEchoMetaEntry>>(new Map());
   const activeDistillJobIdRef = useRef(activeDistillJobId);
   activeDistillJobIdRef.current = activeDistillJobId;
   const activeTabRef = useRef(activeTab);
@@ -418,22 +411,15 @@ export function EchoesApp() {
     if (!bridge) return;
     const seq = ++listSeqRef.current;
     const seenVer = indexEventVersionRef.current;
-    const startMetaSeq = metaWriteSeqRef.current;
     setListLoading(true);
     try {
       // Load full enabled-source records so multi-generation chains stay intact
       // before group-level filtering in SessionsTab (and active note drafts are not unmounted by filters).
       const listRes = await bridge.invoke<EchoListResponse>("echoes.list", {});
       if (seq !== listSeqRef.current) return;
-      const reconciled = reconcileEchoListWithConfirmedMeta({
-        items: listRes.items,
-        listTags: listRes.tags,
-        confirmedMeta: confirmedMetaRef.current,
-        requestStartSeq: startMetaSeq,
-      });
-      itemsRef.current = reconciled.items;
-      setItems(reconciled.items);
-      setAllTags(reconciled.tags);
+      itemsRef.current = listRes.items;
+      setItems(listRes.items);
+      setAllTags(listRes.tags);
       setWarnings(listRes.warnings);
       if (seenVer === indexEventVersionRef.current && listRes.indexState !== undefined) {
         setIndexState(listRes.indexState);
@@ -556,20 +542,12 @@ export function EchoesApp() {
   const loadPickerSessions = useCallback(async () => {
     if (!bridge) return;
     const seq = ++pickerSeqRef.current;
-    const startMetaSeq = metaWriteSeqRef.current;
     setPickerLoading(true);
     setPickerError(null);
     try {
       const res = await bridge.invoke<EchoListResponse>("echoes.list", {});
       if (seq !== pickerSeqRef.current) return;
-      const reconciled = reconcileEchoListWithConfirmedMeta({
-        items: res.items,
-        listTags: res.tags,
-        confirmedMeta: confirmedMetaRef.current,
-        requestStartSeq: startMetaSeq,
-        pruneSatisfied: false,
-      });
-      setPickerSessions(reconciled.items);
+      setPickerSessions(res.items);
     } catch (err) {
       if (seq === pickerSeqRef.current) setPickerError(errorText(err));
     } finally {
@@ -897,7 +875,6 @@ export function EchoesApp() {
         scheduleRefresh({ search: true, quiet });
         return;
       }
-      const startMetaSeq = metaWriteSeqRef.current;
       void bridge
         .invoke<EchoSearchResponse>("echoes.search", {
           query: trimmed,
@@ -915,36 +892,11 @@ export function EchoesApp() {
         })
         .then((res) => {
           if (seq !== searchSeqRef.current) return;
-          const reconciledHits = res.hits.map((hit) => {
-            const confirmed = confirmedMetaRef.current.get(hit.echoKey);
-            if (!confirmed) return hit;
-            const { item } = applyConfirmedMetaToItem(
-              {
-                echoKey: hit.echoKey,
-                sourceKind: hit.sourceKind,
-                targetId: hit.targetId,
-                nativeSessionId: hit.nativeSessionId ?? "",
-                title: hit.title,
-                active: false,
-                nodeId: "local",
-                indexed: true,
-                tags: hit.tags,
-                ...(hit.note ? { note: hit.note } : {}),
-              },
-              confirmed,
-              startMetaSeq,
-            );
-            const nextHit: EchoSearchHit = { ...hit, tags: item.tags };
-            if (item.note !== undefined) nextHit.note = item.note;
-            else delete nextHit.note;
-            return nextHit;
-          });
-          setSearchState({ criteriaKey: depsKey, hits: reconciledHits, error: null, loading: false });
+          setSearchState({ criteriaKey: depsKey, hits: res.hits, error: null, loading: false });
           setWarnings(res.warnings);
         })
         .catch((err) => {
           if (seq !== searchSeqRef.current) return;
-          if (!quiet) toast.push({ tone: "error", text: errorText(err) });
           setSearchState((prev) => {
             if (quiet && prev.criteriaKey === depsKey && prev.hits !== null) {
               return { ...prev, loading: false };
@@ -955,7 +907,7 @@ export function EchoesApp() {
     };
     const timer = window.setTimeout(runSearch, sameCriteria ? 0 : 180);
     return () => window.clearTimeout(timer);
-  }, [bridge, filterState.query, sourceKindKey, workspaceIdFilter, targetIdFilter, tagsKey, searchRev, scheduleRefresh, toast]);
+  }, [bridge, filterState.query, sourceKindKey, workspaceIdFilter, targetIdFilter, tagsKey, searchRev, scheduleRefresh]);
 
   const loadHistory = useCallback(
     async (echoKey: string, beforeId?: string) => {
@@ -1225,44 +1177,36 @@ export function EchoesApp() {
       const nextTags = patch.tags !== undefined ? (res?.meta?.tags ?? patch.tags) : undefined;
       const updatesNote = patch.note !== undefined;
       const nextNote = updatesNote ? (res?.meta?.note ?? undefined) : undefined;
-      const writeSeq = ++metaWriteSeqRef.current;
-      recordConfirmedEchoMeta(confirmedMetaRef.current, echoKey, writeSeq, {
-        ...(updatesNote ? { note: nextNote ?? null } : {}),
-        ...(nextTags !== undefined ? { tags: nextTags } : {}),
-      });
-      const nextItems = itemsRef.current.map((item) => {
-        if (item.echoKey !== echoKey) return item;
-        const updated: EchoSessionItem = {
-          ...item,
-          ...(nextTags !== undefined ? { tags: nextTags } : {}),
-        };
-        if (updatesNote) {
-          if (nextNote) updated.note = nextNote;
-          else delete updated.note;
-        }
-        return updated;
-      });
+      const localPatch = { updatesNote, note: nextNote, tags: nextTags };
+      // Invalidate any in-flight list/picker/search responses that started before this write,
+      // apply the confirmed meta locally, then run a catch-up refresh so other sessions still converge.
+      listSeqRef.current += 1;
+      pickerSeqRef.current += 1;
+      searchSeqRef.current += 1;
+      const nextItems = applyLocalEchoMetaUpdate(itemsRef.current, echoKey, localPatch);
       itemsRef.current = nextItems;
       setItems(nextItems);
       if (retainedSelectedRef.current?.echoKey === echoKey) {
-        const nextRetained: EchoSessionItem = {
-          ...retainedSelectedRef.current,
-          ...(nextTags !== undefined ? { tags: nextTags } : {}),
-        };
-        if (updatesNote) {
-          if (nextNote) nextRetained.note = nextNote;
-          else delete nextRetained.note;
-        }
-        retainedSelectedRef.current = nextRetained;
+        retainedSelectedRef.current = applyLocalEchoMetaUpdate([retainedSelectedRef.current], echoKey, localPatch)[0];
         setRetainedRev((r) => r + 1);
       }
       if (nextTags !== undefined) {
         setAllTags([...new Set(nextItems.flatMap((item) => item.tags))].sort());
       }
+      setPickerSessions((prev) => (prev ? applyLocalEchoMetaUpdate(prev, echoKey, localPatch) : prev));
+      setSearchState((prev) =>
+        prev.hits ? { ...prev, hits: applyLocalEchoMetaUpdate(prev.hits, echoKey, localPatch) } : prev,
+      );
+      void loadList({ quiet: true });
+      if (distillOpenRef.current && surfaceRef.current === "standalone") {
+        void loadPickerSessions();
+      } else {
+        setPickerLoading(false);
+      }
       if (filterQueryRef.current.trim()) setSearchRev((r) => r + 1);
       toast.push({ tone: "ok", text: resolvedStatus, sound: "knock" });
     },
-    [bridge, toast],
+    [bridge, loadList, loadPickerSessions, toast],
   );
 
   const handleViewSourceSessions = useCallback(

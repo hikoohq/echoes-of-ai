@@ -16,7 +16,6 @@ export interface EchoSearchState {
 }
 
 export interface ResolvedEchoSearchView {
-  readonly active: boolean;
   readonly hits: EchoSearchHit[] | null;
   readonly error: unknown | null;
   readonly loading: boolean;
@@ -40,15 +39,39 @@ export function resolveEchoSearchView(
   currentCriteriaKey: string,
 ): ResolvedEchoSearchView {
   if (!currentCriteriaKey) {
-    return { active: false, hits: null, error: null, loading: false };
+    return { hits: null, error: null, loading: false };
   }
   if (state.criteriaKey !== currentCriteriaKey) {
-    return { active: true, hits: null, error: null, loading: true };
+    return { hits: null, error: null, loading: true };
   }
   return {
-    active: true,
     hits: state.hits,
     error: state.error,
     loading: state.loading,
   };
+}
+
+export interface LocalEchoMetaPatch {
+  readonly updatesNote: boolean;
+  readonly note?: string;
+  readonly tags?: readonly string[];
+}
+
+export function applyLocalEchoMetaUpdate<T extends { echoKey: string; tags: string[]; note?: string }>(
+  items: readonly T[],
+  echoKey: string,
+  patch: LocalEchoMetaPatch,
+): T[] {
+  return items.map((item) => {
+    if (item.echoKey !== echoKey) return item;
+    const next: T = {
+      ...item,
+      ...(patch.tags !== undefined ? { tags: [...patch.tags] } : {}),
+    };
+    if (patch.updatesNote) {
+      if (patch.note) next.note = patch.note;
+      else delete next.note;
+    }
+    return next;
+  });
 }
