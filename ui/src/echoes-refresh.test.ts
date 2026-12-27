@@ -27,6 +27,16 @@ import {
   createEchoesRefreshScheduler,
   type EchoesPendingRefresh,
 } from "./echoes-refresh-scheduler.js";
+import {
+  buildEchoSearchCriteriaKey,
+  IDLE_ECHO_SEARCH_STATE,
+  resolveEchoSearchView,
+} from "./echoes-search-state.js";
+import {
+  recordConfirmedEchoMeta,
+  reconcileEchoListWithConfirmedMeta,
+  type ConfirmedEchoMetaEntry,
+} from "./echoes-meta-reconcile.js";
 
 function makeHistory(count: number, startId = 1): EchoHistoryResponse {
   const messages = Array.from({ length: count }, (_, idx) => ({
@@ -479,5 +489,51 @@ describe("V18-27 / V18-28 / V18-56 / B10: echoes standalone+relay bucket and Eng
     } finally {
       i18n.set(prev);
     }
+  });
+
+  it("W7-08: search view binds hits and errors strictly to the active query criteria", () => {
+    const keyAlpha = buildEchoSearchCriteriaKey({ query: "alpha", sourceKindKey: "", workspaceId: "", targetId: "", tagsKey: "" });
+    const keyBeta = buildEchoSearchCriteriaKey({ query: "beta", sourceKindKey: "", workspaceId: "", targetId: "", tagsKey: "" });
+    const alphaHit: EchoSearchHit = {
+      echoKey: "rec:1", title: "Alpha", sourceKind: "workspace", targetId: "codex-cli",
+      updatedAt: "2026-12-27T00:00:00Z", tags: [], snippet: "alpha", matchField: "content",
+    };
+    const alphaState = { criteriaKey: keyAlpha, hits: [alphaHit], error: null, loading: false };
+    assert.equal(resolveEchoSearchView(alphaState, keyBeta).hits, null);
+    assert.equal(resolveEchoSearchView(alphaState, keyBeta).loading, true);
+
+    const errView = resolveEchoSearchView({ criteriaKey: keyBeta, hits: null, error: "index busy", loading: false }, keyBeta);
+    assert.equal(errView.hits, null);
+    assert.equal(errView.error, "index busy");
+    assert.equal(resolveEchoSearchView(IDLE_ECHO_SEARCH_STATE, "").active, false);
+  });
+
+  it("W7-18: confirmed note/tag writes override older slow refreshes including explicit clears and prune after newer loads", () => {
+    const confirmed = new Map<string, ConfirmedEchoMetaEntry>();
+    recordConfirmedEchoMeta(confirmed, "rec:1", 2, { note: "confirmed note", tags: ["important"] });
+    recordConfirmedEchoMeta(confirmed, "rec:2", 2, { note: null, tags: [] });
+
+    const mk = (echoKey: string, note: string | undefined, tags: string[]): EchoSessionItem => ({
+      echoKey, sourceKind: "workspace", targetId: "codex-cli", nodeId: "local", indexed: true, nativeSessionId: "nat-1",
+      title: echoKey, updatedAt: "2026-12-27T00:00:00Z", active: false, ...(note !== undefined ? { note } : {}), tags,
+    });
+    const staleList = [mk("rec:1", "old", []), mk("rec:2", "stale note", ["old-tag"]), mk("rec:3", "other", ["ok"])];
+    const mergedStale = reconcileEchoListWithConfirmedMeta({
+      items: staleList, listTags: ["old-tag", "ok"], confirmedMeta: confirmed, requestStartSeq: 1, pruneSatisfied: true,
+    });
+    assert.equal(mergedStale.items[0]?.note, "confirmed note");
+    assert.deepEqual(mergedStale.items[0]?.tags, ["important"]);
+    assert.equal(mergedStale.items[1]?.note, undefined);
+    assert.deepEqual(mergedStale.items[1]?.tags, []);
+    assert.equal(mergedStale.items[2]?.note, "other");
+    assert.deepEqual(mergedStale.tags, ["important", "ok"]);
+    assert.equal(confirmed.size, 2);
+
+    const freshList = [mk("rec:1", "server v3", ["synced"]), mk("rec:2", undefined, [])];
+    const mergedFresh = reconcileEchoListWithConfirmedMeta({
+      items: freshList, listTags: ["synced"], confirmedMeta: confirmed, requestStartSeq: 2, pruneSatisfied: true,
+    });
+    assert.equal(mergedFresh.items[0]?.note, "server v3");
+    assert.equal(confirmed.size, 0);
   });
 });
