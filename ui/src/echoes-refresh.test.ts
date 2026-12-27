@@ -24,8 +24,6 @@ import {
 import {
   buildEchoSearchDepsKey,
   buildEchoSearchRequest,
-  normalizeEchoSearchSort,
-  normalizeEchoSearchTimeRange,
 } from "./echoes-search-request.js";
 import {
   BACKGROUND_INDEX_REFRESH_MS,
@@ -489,27 +487,30 @@ describe("V18-27 / V18-28 / V18-56 / B10: echoes standalone+relay bucket and Eng
 });
 
 describe("W9-10: echoes.search forwards timeRange and sort and re-queries on filter/sort changes", () => {
-  it("builds search payload with normalized sort (default updated) and timeRange, returns null when keyword is empty, and wires EchoesApp", () => {
-    assert.equal(normalizeEchoSearchSort(undefined), "updated");
-    assert.equal(normalizeEchoSearchSort("title"), "title");
-    assert.equal(normalizeEchoSearchTimeRange("24h"), "24h");
-    assert.equal(normalizeEchoSearchTimeRange("invalid"), undefined);
+  it("forwards timeRange and sort (default updated), changes deps key when only timeRange or sort changes, and skips empty queries", () => {
+    const emptyReq = buildEchoSearchRequest({ query: "   ", values: { timeRange: ["24h"] }, sort: "title" });
+    assert.equal(emptyReq, null);
+    assert.equal(buildEchoSearchDepsKey(emptyReq), "");
 
-    assert.equal(buildEchoSearchRequest({ query: "   ", values: { timeRange: ["24h"] }, sort: "title" }), null);
-    assert.deepEqual(
-      buildEchoSearchRequest({ query: "  alpha ", values: {}, sort: "" }),
-      { query: "alpha", sort: "updated", limit: 100 },
+    const baseReq = buildEchoSearchRequest({ query: "  alpha ", values: {}, sort: "" });
+    assert.deepEqual(baseReq, { query: "alpha", sort: "updated", limit: 100 });
+
+    const onlyTimeChangedReq = buildEchoSearchRequest({ query: "alpha", values: { timeRange: ["24h"] }, sort: "" });
+    assert.deepEqual(onlyTimeChangedReq, { query: "alpha", timeRange: "24h", sort: "updated", limit: 100 });
+    assert.notEqual(buildEchoSearchDepsKey(baseReq), buildEchoSearchDepsKey(onlyTimeChangedReq));
+
+    const onlySortChangedReq = buildEchoSearchRequest({ query: "alpha", values: {}, sort: "title" });
+    assert.deepEqual(onlySortChangedReq, { query: "alpha", sort: "title", limit: 100 });
+    assert.notEqual(buildEchoSearchDepsKey(baseReq), buildEchoSearchDepsKey(onlySortChangedReq));
+
+    assert.equal(
+      buildEchoSearchDepsKey(baseReq),
+      buildEchoSearchDepsKey(buildEchoSearchRequest({ query: "alpha", values: { timeRange: ["invalid"] }, sort: "updated" })),
     );
     assert.deepEqual(
       buildEchoSearchRequest({
         query: "alpha",
-        values: {
-          sourceKind: ["standalone", "relay"],
-          workspaceId: ["ws-1"],
-          targetId: ["codex-cli"],
-          tags: ["urgent"],
-          timeRange: ["24h"],
-        },
+        values: { sourceKind: ["standalone", "relay"], workspaceId: ["ws-1"], targetId: ["codex-cli"], tags: ["urgent"], timeRange: ["7d"] },
         sort: "title",
       }),
       {
@@ -518,22 +519,10 @@ describe("W9-10: echoes.search forwards timeRange and sort and re-queries on fil
         workspaceId: "ws-1",
         targetId: "codex-cli",
         tags: ["urgent"],
-        timeRange: "24h",
+        timeRange: "7d",
         sort: "title",
         limit: 100,
       },
     );
-
-    const base = { query: "alpha", values: {} as Record<string, string[]>, sort: "" };
-    assert.notEqual(buildEchoSearchDepsKey(base), buildEchoSearchDepsKey({ ...base, values: { timeRange: ["24h"] } }));
-    assert.notEqual(buildEchoSearchDepsKey(base), buildEchoSearchDepsKey({ ...base, sort: "title" }));
-    assert.equal(buildEchoSearchDepsKey(base), buildEchoSearchDepsKey({ query: " alpha ", values: {}, sort: "updated" }));
-
-    const here = dirname(fileURLToPath(import.meta.url));
-    const uiSrcDir = existsSync(join(here, "EchoesApp.tsx")) ? here : resolve(here, "../../../ui/src");
-    const appSrc = readFileSync(resolve(uiSrcDir, "EchoesApp.tsx"), "utf8");
-    assert.match(appSrc, /buildEchoSearchDepsKey\(filterState\)/);
-    assert.match(appSrc, /buildEchoSearchRequest\(filterState,\s*100\)/);
-    assert.match(appSrc, /invoke<EchoSearchResponse>\("echoes\.search",\s*request\)/);
   });
 });

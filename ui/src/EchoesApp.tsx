@@ -353,9 +353,10 @@ export function EchoesApp() {
   const workspaceIdFilter = filterState.values.workspaceId?.[0] ?? "";
   const tagsKey = (filterState.values.tags ?? []).join("\u0000");
   const timeRangeFilter = filterState.values.timeRange?.[0] ?? "";
-  const searchDepsKey = useMemo(() => buildEchoSearchDepsKey(filterState), [filterState]);
-  const searchRequestRef = useRef<ReturnType<typeof buildEchoSearchRequest>>(null);
-  searchRequestRef.current = buildEchoSearchRequest(filterState, 100);
+  const searchRequest = buildEchoSearchRequest(filterState, 100);
+  const searchDepsKey = buildEchoSearchDepsKey(searchRequest);
+  const searchRequestRef = useRef(searchRequest);
+  searchRequestRef.current = searchRequest;
 
   const loadSourcesStatus = useCallback(async (options?: { quiet?: boolean }) => {
     if (!bridge) return;
