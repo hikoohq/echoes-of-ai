@@ -54,6 +54,7 @@ const MAX_INDEX_HISTORY_PAGES = 20;
 const MAX_INDEX_MESSAGES = INDEX_HISTORY_PAGE_SIZE * MAX_INDEX_HISTORY_PAGES;
 export const RELAY_PLUGIN = "hikoo.as-ai-has-written";
 export const RELAY_IMPORT = "relay.importHandoff";
+export const RELAY_ENTRIES = "relay.importHandoffEntries";
 
 interface LoadedListState extends EchoListResponse {
   records: SessionsListRecordsResult["items"];
@@ -75,9 +76,9 @@ export class EchoesArchive {
     this.indexer = new EchoesAutoIndexer(this, indexing);
   }
 
-  relayAvailable(): boolean {
-    return this.host.listCapabilityProviders("groups").some(provider =>
-      provider.pluginId === RELAY_PLUGIN && provider.capability.methods?.includes(RELAY_IMPORT));
+  relayImportMethod() {
+    const methods = this.host.listCapabilityProviders("groups").find(provider => provider.pluginId === RELAY_PLUGIN)?.capability.methods;
+    return methods?.includes(RELAY_ENTRIES) ? RELAY_ENTRIES : methods?.includes(RELAY_IMPORT) ? RELAY_IMPORT : undefined;
   }
 
   async catalog(): Promise<EchoCatalogResponse> {
@@ -135,7 +136,7 @@ export class EchoesArchive {
       .map((h) => ({ id: h.id, name: h.name, targetId: h.targetId }));
     const identities = core.identities.map(({ id, ref, default: isDefault, name, harnessId, avatar, description, model, userTags }) =>
       ({ id, ref, default: isDefault, name, harness: harnessId ?? "", avatar, description, model, userTags }));
-    return { workspaces, harnesses, identities, relayAvailable: this.relayAvailable() };
+    return { workspaces, harnesses, identities, relayAvailable: Boolean(this.relayImportMethod()) };
   }
 
   async sourcesStatus(): Promise<EchoSourcesStatusResponse> {
