@@ -2,7 +2,7 @@ import type { HarnessMessage, SessionRecordSummary } from "@hikoo-core/ai-law-co
 import { resolveSessionSummaryTitle, type SpeakerHarnessEntry } from "./session-display.js";
 import { groupSessionGenerations } from "./session-generations.js";
 import { MAX_INDEX_TEXT_CHARS } from "./store.js";
-import { buildEchoKey, matchesSourceKind, type EchoIndexEntry, type EchoMetaEntry, type EchoSearchHit, type EchoSearchInput, type EchoSessionItem, type EchoSourcesConfig } from "./types.js";
+import { buildEchoKey, matchesSourceKind, parseEchoKey, type EchoIndexEntry, type EchoMetaEntry, type EchoSearchHit, type EchoSearchInput, type EchoSessionItem, type EchoSourcesConfig } from "./types.js";
 
 export const INDEX_TEXT_VERSION = 3;
 
@@ -248,10 +248,20 @@ export function rankSearchHits(params: EchoSearchInput & {
         (g) => !byKey.has(g.echoKey) && g.echoKey !== bestHit.echoKey,
       );
       const updated = Date.parse(group.sortTimestamp);
+      let title = "";
+      if (params.sort === "title") {
+        let item = group.latest;
+        if (!bestHit.live && bestHit.matchField === "note" && bestHit.echoKey === item.echoKey) {
+          // itemFromSearchHit builds this card from the note excerpt and the ID carried by the key.
+          const key = parseEchoKey(item.echoKey);
+          item = { ...item, snippet: bestHit.snippet, nativeSessionId: key.kind === "nat" ? key.nativeSessionId : item.echoKey };
+        }
+        title = resolveSessionSummaryTitle(item, { harnesses: params.harnesses });
+      }
       hits.push({
         hit: cachedGenerations.length > 0 ? { ...bestHit, cachedGenerations } : bestHit,
         updated: Number.isFinite(updated) ? updated : -Infinity,
-        title: params.sort === "title" ? resolveSessionSummaryTitle(group.latest, { harnesses: params.harnesses }) : "",
+        title,
       });
     }
   }

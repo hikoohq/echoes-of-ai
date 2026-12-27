@@ -14,7 +14,7 @@ import { PLUGIN_ID } from "./contract.js";
 import type { EchoesAutoIndexOptions } from "./auto-indexer.js";
 import { createEchoesOfAiPlugin, echoesOfAiPlugin } from "./plugin.js";
 import { groupSessionGenerations } from "./session-generations.js";
-import { extractPlainText } from "./search.js";
+import { extractPlainText, rankSearchHits } from "./search.js";
 import { EchoesStore, MAX_INDEX_TEXT_CHARS } from "./store.js";
 import type { EchoCatalogResponse, EchoContinueResponse, EchoHandoffToRelayResponse, EchoHistorianConfigResponse, EchoHistoryResponse, EchoIndexState, EchoListResponse,
   EchoSearchResponse, EchoTurnOutcome, EchoSourcesStatusResponse, HandoffPreviewResponse } from "./types.js";
@@ -1419,4 +1419,18 @@ test("search sorts complete chains before limit and retains the matching cached 
     const { hits } = await search({ sort, timeRange: "24h" });
     assert.deepEqual(hits.map(hit => [hit.echoKey, hit.matchField, hit.live]), [["rec:r-a", "title", undefined]], sort);
   }
+});
+
+test("title sort uses the displayed note excerpt for an untitled cache-only hit before limiting", () => {
+  const indexedAt = "2026-01-01T00:00:00Z";
+  const hits = rankSearchHits({
+    query: "needle", sort: "title", limit: 1, items: [], records: [],
+    sources: { specVersion: "1", includeStandalone: true, includeNative: true, disabledWorkspaces: [], disabledTargets: [] },
+    index: {
+      "rec:r-solo": { ...SOLO, echoKey: "rec:r-solo", indexedAt, text: "Zulu archive", snippet: "Zulu archive" },
+      "rec:r-a": { ...WORKSPACE, echoKey: "rec:r-a", indexedAt, title: "Middle needle", text: "", snippet: "" },
+    },
+    meta: { "rec:r-solo": { note: "Alpha needle", tags: [], updatedAt: indexedAt } },
+  });
+  assert.deepEqual(hits.map(hit => hit.echoKey), ["rec:r-solo"]);
 });
