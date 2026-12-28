@@ -1448,4 +1448,9 @@ test("W17-D1-07 a session change indexes the resumed text and skips unchanged re
   await waitFor(() => changes.some(({ indexState: s }) => !s.running && s.synced === 1), "incremental session sync");
   const { hits } = await f.call<EchoSearchResponse>("search", { query: text });
   assert.deepEqual(hits.map(hit => hit.echoKey), ["rec:row-0"]);
+  text = "member continuation";
+  f.hostEvents.emit("opendata.changed", { kind: "session", recordId: "row-1" });
+  await f.call("index.sync");
+  const resumed = await f.call<EchoSearchResponse>("search", { query: text });
+  assert.deepEqual(resumed.hits.map(hit => hit.echoKey), ["rec:row-1"]);
 });

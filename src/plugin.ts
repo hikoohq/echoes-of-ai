@@ -79,14 +79,16 @@ export const createEchoesOfAiPlugin = (
     indexer.request();
   });
   kit.events.onTopic("opendata.changed", (payload) => {
-    const event = payload as { kind?: string; id?: string } | undefined;
+    const event = payload as { kind?: string; id?: string; recordId?: string } | undefined;
     if (event?.kind === "echoes" && event.id === "sources") {
       void indexer.mutate("sources", () => store.readSources(), (sources) => {
         if (isDeepStrictEqual(sources, sourceSnapshot)) return false;
         sourceSnapshot = sources;
         return true;
       }).catch(warnSources);
-    } else if (event?.kind === "workspace" || event?.kind === "harness" || event?.kind === "session") {
+    } else if (event?.kind === "session") {
+      sessionChanged(event.recordId);
+    } else if (event?.kind === "workspace" || event?.kind === "harness") {
       indexer.request();
     }
   });
