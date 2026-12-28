@@ -1434,3 +1434,18 @@ test("title sort uses the displayed note excerpt for an untitled cache-only hit 
   });
   assert.deepEqual(hits.map(hit => hit.echoKey), ["rec:r-solo"]);
 });
+
+test("W17-D1-07 a session change indexes the resumed text and skips unchanged records", async t => {
+  const records = indexRows(2);
+  let text = "before";
+  const f = await indexingFixture(t, records, {}, method => method === "harness.listAdapters" ? [] :
+    { messages: [message("m", text)], source: "offline", truncated: false, nodeId: "local" });
+  await f.call("index.sync");
+  const changes = observeIndex(f);
+  text = "resumed passage";
+  records[0].updatedAt = "2026-02-01T00:00:00.000Z";
+  f.hostEvents.emit("opendata.changed", { kind: "session" });
+  await waitFor(() => changes.some(({ indexState: s }) => !s.running && s.synced === 1), "incremental session sync");
+  const { hits } = await f.call<EchoSearchResponse>("search", { query: text });
+  assert.deepEqual(hits.map(hit => hit.echoKey), ["rec:row-0"]);
+});

@@ -86,7 +86,7 @@ export const createEchoesOfAiPlugin = (
         sourceSnapshot = sources;
         return true;
       }).catch(warnSources);
-    } else if (event?.kind === "workspace" || event?.kind === "harness") {
+    } else if (event?.kind === "workspace" || event?.kind === "harness" || event?.kind === "session") {
       indexer.request();
     }
   });
