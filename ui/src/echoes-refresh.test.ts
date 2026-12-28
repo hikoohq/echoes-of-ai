@@ -22,6 +22,10 @@ import {
   findKnownEchoSessionItem,
 } from "./echoes-history-request.js";
 import {
+  buildEchoSearchDepsKey,
+  buildEchoSearchRequest,
+} from "./echoes-search-request.js";
+import {
   BACKGROUND_INDEX_REFRESH_MS,
   REFRESH_COALESCE_MS,
   createEchoesRefreshScheduler,
@@ -527,5 +531,46 @@ describe("V18-27 / V18-28 / V18-56 / B10: echoes standalone+relay bucket and Eng
     assert.match(saveBlock, /pickerSeqRef\.current \+= 1/);
     assert.match(saveBlock, /searchSeqRef\.current \+= 1/);
     assert.match(saveBlock, /void loadList\(\{ quiet: true \}\)/);
+  });
+});
+
+describe("W9-10: echoes.search forwards timeRange and sort and re-queries on filter/sort changes", () => {
+  it("forwards timeRange and sort (default updated), changes deps key when only timeRange or sort changes, and skips empty queries", () => {
+    const emptyReq = buildEchoSearchRequest({ query: "   ", values: { timeRange: ["24h"] }, sort: "title" });
+    assert.equal(emptyReq, null);
+    assert.equal(buildEchoSearchDepsKey(emptyReq), "");
+
+    const baseReq = buildEchoSearchRequest({ query: "  alpha ", values: {}, sort: "" });
+    assert.deepEqual(baseReq, { query: "alpha", sort: "updated", limit: 100 });
+
+    const onlyTimeChangedReq = buildEchoSearchRequest({ query: "alpha", values: { timeRange: ["24h"] }, sort: "" });
+    assert.deepEqual(onlyTimeChangedReq, { query: "alpha", timeRange: "24h", sort: "updated", limit: 100 });
+    assert.notEqual(buildEchoSearchDepsKey(baseReq), buildEchoSearchDepsKey(onlyTimeChangedReq));
+
+    const onlySortChangedReq = buildEchoSearchRequest({ query: "alpha", values: {}, sort: "title" });
+    assert.deepEqual(onlySortChangedReq, { query: "alpha", sort: "title", limit: 100 });
+    assert.notEqual(buildEchoSearchDepsKey(baseReq), buildEchoSearchDepsKey(onlySortChangedReq));
+
+    assert.equal(
+      buildEchoSearchDepsKey(baseReq),
+      buildEchoSearchDepsKey(buildEchoSearchRequest({ query: "alpha", values: { timeRange: ["invalid"] }, sort: "updated" })),
+    );
+    assert.deepEqual(
+      buildEchoSearchRequest({
+        query: "alpha",
+        values: { sourceKind: ["standalone", "relay"], workspaceId: ["ws-1"], targetId: ["codex-cli"], tags: ["urgent"], timeRange: ["7d"] },
+        sort: "title",
+      }),
+      {
+        query: "alpha",
+        sourceKinds: ["standalone", "relay"],
+        workspaceId: "ws-1",
+        targetId: "codex-cli",
+        tags: ["urgent"],
+        timeRange: "7d",
+        sort: "title",
+        limit: 100,
+      },
+    );
   });
 });

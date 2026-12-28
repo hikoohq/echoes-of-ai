@@ -96,9 +96,9 @@ import {
 } from "./echoes-session-display.js";
 import { t } from "./i18n.js";
 import { buildEchoHistoryRequest, findKnownEchoSessionItem } from "./echoes-history-request.js";
+import { buildEchoSearchDepsKey, buildEchoSearchRequest } from "./echoes-search-request.js";
 import {
   applyLocalEchoMetaUpdate,
-  buildEchoSearchCriteriaKey,
   IDLE_ECHO_SEARCH_STATE,
   resolveEchoSearchView,
   type EchoSearchState,
@@ -353,19 +353,16 @@ export function EchoesApp() {
   }, [activeTab, setActiveTab, surface]);
 
   const sourceKindFilters = (filterState.values.sourceKind ?? []).filter(Boolean) as SourceKind[];
-  const sourceKindKey = sourceKindFilters.join(",");
   const targetIdFilter = filterState.values.targetId?.[0] ?? "";
   const workspaceIdFilter = filterState.values.workspaceId?.[0] ?? "";
   const tagsKey = (filterState.values.tags ?? []).join("\u0000");
+  const timeRangeFilter = filterState.values.timeRange?.[0] ?? "";
+  const searchRequest = buildEchoSearchRequest(filterState, 100);
+  const searchDepsKey = buildEchoSearchDepsKey(searchRequest);
+  const searchRequestRef = useRef(searchRequest);
+  searchRequestRef.current = searchRequest;
 
-  const currentSearchCriteriaKey = buildEchoSearchCriteriaKey({
-    query: filterState.query,
-    sourceKindKey,
-    workspaceId: workspaceIdFilter,
-    targetId: targetIdFilter,
-    tagsKey,
-  });
-  const activeSearchView = resolveEchoSearchView(searchState, currentSearchCriteriaKey);
+  const activeSearchView = resolveEchoSearchView(searchState, searchDepsKey);
   const searchHits = activeSearchView.hits;
   const searchError = activeSearchView.error;
   const searchLoading = activeSearchView.loading;
@@ -841,31 +838,22 @@ export function EchoesApp() {
   });
 
   useEffect(() => {
-    const trimmed = filterState.query.trim();
-    const depsKey = buildEchoSearchCriteriaKey({
-      query: filterState.query,
-      sourceKindKey,
-      workspaceId: workspaceIdFilter,
-      targetId: targetIdFilter,
-      tagsKey,
-    });
-    const sameCriteria = depsKey === lastSearchDepsKeyRef.current;
-    lastSearchDepsKeyRef.current = depsKey;
+    const request = searchRequestRef.current;
+    const sameCriteria = searchDepsKey === lastSearchDepsKeyRef.current;
+    lastSearchDepsKeyRef.current = searchDepsKey;
     const quiet = sameCriteria && searchRev === quietSearchRevRef.current;
-    if (!bridge || !trimmed) {
+    if (!bridge || !request) {
       searchSeqRef.current += 1;
       setSearchState(IDLE_ECHO_SEARCH_STATE);
       return;
     }
     const seq = ++searchSeqRef.current;
-    const tags = tagsKey ? tagsKey.split("\u0000") : [];
-    const activeSourceKinds = sourceKindKey ? (sourceKindKey.split(",") as SourceKind[]) : [];
     if (!sameCriteria) {
-      setSearchState({ criteriaKey: depsKey, hits: null, error: null, loading: true });
+      setSearchState({ criteriaKey: searchDepsKey, hits: null, error: null, loading: true });
     } else if (!quiet) {
       setSearchState((prev) => ({
-        criteriaKey: depsKey,
-        hits: prev.criteriaKey === depsKey && !prev.error ? prev.hits : null,
+        criteriaKey: searchDepsKey,
+        hits: prev.criteriaKey === searchDepsKey && !prev.error ? prev.hits : null,
         error: null,
         loading: true,
       }));
@@ -876,38 +864,25 @@ export function EchoesApp() {
         return;
       }
       void bridge
-        .invoke<EchoSearchResponse>("echoes.search", {
-          query: trimmed,
-          // Server performs complete-group filtering & per-group best-hit dedupe before applying limit,
-          // so passing all active filter facets prevents high-volume unmatched groups from crowding out results.
-          ...(activeSourceKinds.length > 1
-            ? { sourceKinds: activeSourceKinds }
-            : activeSourceKinds.length === 1
-              ? { sourceKind: activeSourceKinds[0] }
-              : {}),
-          ...(workspaceIdFilter ? { workspaceId: workspaceIdFilter } : {}),
-          ...(targetIdFilter ? { targetId: targetIdFilter } : {}),
-          ...(tags.length > 0 ? { tags } : {}),
-          limit: 100,
-        })
+        .invoke<EchoSearchResponse>("echoes.search", request)
         .then((res) => {
           if (seq !== searchSeqRef.current) return;
-          setSearchState({ criteriaKey: depsKey, hits: res.hits, error: null, loading: false });
+          setSearchState({ criteriaKey: searchDepsKey, hits: res.hits, error: null, loading: false });
           setWarnings(res.warnings);
         })
         .catch((err) => {
           if (seq !== searchSeqRef.current) return;
           setSearchState((prev) => {
-            if (quiet && prev.criteriaKey === depsKey && prev.hits !== null) {
+            if (quiet && prev.criteriaKey === searchDepsKey && prev.hits !== null) {
               return { ...prev, loading: false };
             }
-            return { criteriaKey: depsKey, hits: null, error: err, loading: false };
+            return { criteriaKey: searchDepsKey, hits: null, error: err, loading: false };
           });
         });
     };
     const timer = window.setTimeout(runSearch, sameCriteria ? 0 : 180);
     return () => window.clearTimeout(timer);
-  }, [bridge, filterState.query, sourceKindKey, workspaceIdFilter, targetIdFilter, tagsKey, searchRev, scheduleRefresh]);
+  }, [bridge, searchDepsKey, searchRev, scheduleRefresh]);
 
   const loadHistory = useCallback(
     async (echoKey: string, beforeId?: string) => {
@@ -1946,7 +1921,12 @@ export function EchoesApp() {
     [items, sourcesLoaded, sourcesStatus.index.totalEntries],
   );
   const hasActiveSessionFilter = Boolean(
-    sourceKindFilters.length > 0 || workspaceIdFilter || targetIdFilter || tagsKey || filterState.query.trim(),
+    sourceKindFilters.length > 0 ||
+      workspaceIdFilter ||
+      targetIdFilter ||
+      tagsKey ||
+      timeRangeFilter ||
+      filterState.query.trim(),
   );
   const echoesEmpty =
     loadedOnce &&

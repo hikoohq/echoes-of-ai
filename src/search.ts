@@ -1,7 +1,8 @@
 import type { HarnessMessage, SessionRecordSummary } from "@hikoo-core/ai-law-contracts";
+import { resolveSessionSummaryTitle, type SpeakerHarnessEntry } from "./session-display.js";
 import { groupSessionGenerations } from "./session-generations.js";
 import { MAX_INDEX_TEXT_CHARS } from "./store.js";
-import { buildEchoKey, matchesSourceKind, type EchoIndexEntry, type EchoMetaEntry, type EchoSearchHit, type EchoSessionItem, type EchoSourcesConfig, type SourceFilter } from "./types.js";
+import { buildEchoKey, matchesSourceKind, parseEchoKey, type EchoIndexEntry, type EchoMetaEntry, type EchoSearchHit, type EchoSearchInput, type EchoSessionItem, type EchoSourcesConfig } from "./types.js";
 
 export const INDEX_TEXT_VERSION = 3;
 
@@ -108,18 +109,16 @@ export function compareSearchHitsByRelevance(a: EchoSearchHit, b: EchoSearchHit)
   return (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "");
 }
 
-export function rankSearchHits(params: SourceFilter & {
-  query: string;
+const RANGE_DAYS = { "24h": 1, "7d": 7, "30d": 30 };
+
+export function rankSearchHits(params: EchoSearchInput & {
   items: readonly EchoSessionItem[];
   records: readonly SessionRecordSummary[];
   index: Record<string, EchoIndexEntry>;
   meta: Record<string, EchoMetaEntry>;
   sources: EchoSourcesConfig;
-  workspaceId?: string;
+  harnesses?: readonly SpeakerHarnessEntry[];
   memberId?: string;
-  targetId?: string;
-  tag?: string;
-  tags?: readonly string[];
   limit: number;
 }): EchoSearchHit[] {
   const q = params.query.trim().toLowerCase();
@@ -215,8 +214,10 @@ export function rankSearchHits(params: SourceFilter & {
 
   // Group complete chains -> filter at complete group level -> pick single best hit per group -> then limit.
   const groups = groupSessionGenerations(pool, (item) => item.echoKey);
-  const hits: EchoSearchHit[] = [];
+  const cutoff = params.timeRange ? Date.now() - RANGE_DAYS[params.timeRange] * 86_400_000 : undefined;
+  const hits: Array<{ hit: EchoSearchHit; updated: number; title: string }> = [];
   for (const group of groups) {
+    if (cutoff !== undefined && !group.generations.some(g => Date.parse(g.updatedAt ?? g.createdAt ?? "") >= cutoff)) continue;
     if (!group.generations.some((g) => matchesSourceKind(g.sourceKind, params))) continue;
     if (params.workspaceId && !group.generations.some((g) => g.workspaceId === params.workspaceId)) continue;
     if (params.memberId && !group.generations.some((g) => g.memberId === params.memberId)) continue;
@@ -246,12 +247,27 @@ export function rankSearchHits(params: SourceFilter & {
       const cachedGenerations = group.generations.filter(
         (g) => !byKey.has(g.echoKey) && g.echoKey !== bestHit.echoKey,
       );
-      hits.push(
-        cachedGenerations.length > 0 ? { ...bestHit, cachedGenerations } : bestHit,
-      );
+      const updated = Date.parse(group.sortTimestamp);
+      let title = "";
+      if (params.sort === "title") {
+        let item = group.latest;
+        if (!bestHit.live && bestHit.matchField === "note" && bestHit.echoKey === item.echoKey) {
+          // itemFromSearchHit builds this card from the note excerpt and the ID carried by the key.
+          const key = parseEchoKey(item.echoKey);
+          item = { ...item, snippet: bestHit.snippet, nativeSessionId: key.kind === "nat" ? key.nativeSessionId : item.echoKey };
+        }
+        title = resolveSessionSummaryTitle(item, { harnesses: params.harnesses });
+      }
+      hits.push({
+        hit: cachedGenerations.length > 0 ? { ...bestHit, cachedGenerations } : bestHit,
+        updated: Number.isFinite(updated) ? updated : -Infinity,
+        title,
+      });
     }
   }
 
-  hits.sort(compareSearchHitsByRelevance);
-  return hits.slice(0, params.limit);
+  if (params.sort === "title") hits.sort((a, b) => a.title.localeCompare(b.title, "zh-CN"));
+  else if (params.sort === "updated") hits.sort((a, b) => b.updated - a.updated);
+  else hits.sort((a, b) => compareSearchHitsByRelevance(a.hit, b.hit));
+  return hits.slice(0, params.limit).map(({ hit }) => hit);
 }

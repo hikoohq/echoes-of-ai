@@ -14,7 +14,7 @@ import { PLUGIN_ID } from "./contract.js";
 import type { EchoesAutoIndexOptions } from "./auto-indexer.js";
 import { createEchoesOfAiPlugin, echoesOfAiPlugin } from "./plugin.js";
 import { groupSessionGenerations } from "./session-generations.js";
-import { extractPlainText } from "./search.js";
+import { extractPlainText, rankSearchHits } from "./search.js";
 import { EchoesStore, MAX_INDEX_TEXT_CHARS } from "./store.js";
 import type { EchoCatalogResponse, EchoContinueResponse, EchoHandoffToRelayResponse, EchoHistorianConfigResponse, EchoHistoryResponse, EchoIndexState, EchoListResponse,
   EchoSearchResponse, EchoTurnOutcome, EchoSourcesStatusResponse, HandoffPreviewResponse } from "./types.js";
@@ -1383,4 +1383,54 @@ test("dispose drains the current read and cancels pending work without writing a
   await delay(40);
   assert.equal(requestCount(f, "sessions.listRecords"), 1);
   await assert.rejects(readFile(join(f.dataDir, "index.json")), { code: "ENOENT" });
+});
+
+test("search applies the time range before truncating 101 matches to 100", async t => {
+  const old = new Date(Date.now() - 40 * 86_400_000).toISOString();
+  const records = Array.from({ length: 100 }, (_, i) => ({
+    ...SOLO, recordId: "old-" + i, nativeSessionId: "thread-" + i, updatedAt: old, title: "needle",
+  }));
+  const f = await fixture(t, [...records, { ...SOLO, createdAt: new Date().toISOString() }]);
+  await f.call("meta.update", { echoKey: "rec:r-solo", note: "needle" });
+  const search = (options: Record<string, unknown>) =>
+    f.call<EchoSearchResponse>("search", { query: "needle", limit: 100, ...options });
+  const previous = await search({});
+  assert.equal(previous.hits.length, 100);
+  assert.ok(previous.hits.every(hit => hit.matchField === "title"));
+  assert.deepEqual((await search({ timeRange: "24h" })).hits.map(hit => [hit.echoKey, hit.matchField]),
+    [["rec:r-solo", "note"]]);
+  assert.equal((await search({ sort: "updated", limit: 1 })).hits[0]?.echoKey, "rec:r-solo");
+});
+
+test("search sorts complete chains before limit and retains the matching cached generation", async t => {
+  const now = Date.now();
+  const records: SessionRecordSummary[] = [
+    { ...WORKSPACE, title: "Zulu needle", updatedAt: new Date(now - 40 * 86_400_000).toISOString() },
+    { ...WORKSPACE, recordId: "r-b", nativeSessionId: "native-b", title: "Alpha", createdAt: new Date(now).toISOString() },
+    { ...SOLO, title: "Middle needle", updatedAt: new Date(now - 3_600_000).toISOString() },
+  ];
+  const f = await fixture(t, records);
+  await f.call("index.sync");
+  records.shift();
+  const search = (options: Record<string, unknown>) =>
+    f.call<EchoSearchResponse>("search", { query: "needle", limit: 1, ...options });
+  assert.equal((await search({})).hits[0]?.echoKey, "rec:r-solo");
+  for (const sort of ["updated", "title"]) {
+    const { hits } = await search({ sort, timeRange: "24h" });
+    assert.deepEqual(hits.map(hit => [hit.echoKey, hit.matchField, hit.live]), [["rec:r-a", "title", undefined]], sort);
+  }
+});
+
+test("title sort uses the displayed note excerpt for an untitled cache-only hit before limiting", () => {
+  const indexedAt = "2026-01-01T00:00:00Z";
+  const hits = rankSearchHits({
+    query: "needle", sort: "title", limit: 1, items: [], records: [],
+    sources: { specVersion: "1", includeStandalone: true, includeNative: true, disabledWorkspaces: [], disabledTargets: [] },
+    index: {
+      "rec:r-solo": { ...SOLO, echoKey: "rec:r-solo", indexedAt, text: "Zulu archive", snippet: "Zulu archive" },
+      "rec:r-a": { ...WORKSPACE, echoKey: "rec:r-a", indexedAt, title: "Middle needle", text: "", snippet: "" },
+    },
+    meta: { "rec:r-solo": { note: "Alpha needle", tags: [], updatedAt: indexedAt } },
+  });
+  assert.deepEqual(hits.map(hit => hit.echoKey), ["rec:r-solo"]);
 });
