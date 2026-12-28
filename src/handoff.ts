@@ -10,7 +10,7 @@ import {
 } from "@hikoo-core/ai-law-contracts";
 import type { z } from "@hikoo-core/ai-tide-core";
 import { formatHarnessMessagesForHandoff } from "@hikoo-core/ai-tide-core/knowledge-jobs";
-import { RELAY_IMPORT, RELAY_PLUGIN, type EchoesArchive } from "./archive.js";
+import { RELAY_ENTRIES, RELAY_PLUGIN, type EchoesArchive } from "./archive.js";
 import { extractFirstSentenceSummary, isBareUuidString } from "./session-display.js";
 import type { EchoContinueResponse, EchoHandoffToRelayResponse, EchoTurnCompletion, EchoTurnOutcome, HandoffPreviewResponse,
   handoffToRelayInputSchema } from "./types.js";
@@ -250,6 +250,10 @@ export class EchoesHandoff {
     includeTools?: boolean;
     note?: string;
   }): Promise<HandoffPreviewResponse & { sourceSummary?: string }> {
+    return (await this.prepareHandoff(params)).preview;
+  }
+
+  private async prepareHandoff(params: { echoKey: string; maxTurns?: number; includeTools?: boolean; note?: string }) {
     const record = await this.archive.resolveRecord(params.echoKey);
     const maxTurns = params.maxTurns ?? 12;
     const limit = Math.min(100, maxTurns * 2);
@@ -278,7 +282,9 @@ export class EchoesHandoff {
     }
     const messages = pages.flat();
     const recent = turns ? messages : messages.slice(-maxTurns * 2);
-    const { body, truncated, includedCount } = formatHarnessMessagesForHandoff(recent, { includeTools: Boolean(params.includeTools) });
+    const { body, truncated, includedCount, entries } = formatHarnessMessagesForHandoff(recent, {
+      includeTools: Boolean(params.includeTools), includeEntries: true,
+    });
     const isTruncated = truncated || earlier || messages.length > recent.length;
     const firstUserMsg = recent
       .filter((m: HarnessMessage) => m.role === "user")
@@ -295,12 +301,13 @@ export class EchoesHandoff {
       (rawRecordTitle && !isBareUuidString(rawRecordTitle) ? rawRecordTitle.slice(0, 120) : "") ||
       extractFirstSentenceSummary(firstUserMsg) ||
       undefined;
-    const header = [
+    const sourceHeader = [
       "以下是来自已有会话的历史上下文摘录，供继续推进任务参考：",
       `- 来源：${sourceSummary ?? record.title ?? record.nativeSessionId}（${record.targetId}）`,
       ...(record.cwd ? [`- 原工作目录：${record.cwd}`] : []),
-      ...(params.note?.trim() ? [`- 交接说明：${params.note.trim()}`] : []),
     ].join("\n");
+    const supplement = params.note?.trim();
+    const header = sourceHeader + (supplement ? "\n- 交接说明：" + supplement : "");
     const prompt = [
       header,
       body || "（原会话暂无可摘录正文）",
@@ -309,7 +316,7 @@ export class EchoesHandoff {
       .filter(Boolean)
       .join("\n\n");
 
-    return {
+    const preview = {
       echoKey: record.echoKey,
       prompt,
       messageCount: includedCount,
@@ -317,23 +324,21 @@ export class EchoesHandoff {
       ...(record.cwd ? { suggestedCwd: record.cwd } : {}),
       ...(sourceSummary ? { sourceSummary } : {}),
     };
+    return { preview, sourceHeader, supplement, entries };
   }
 
   async handoffToRelay({ workspaceId, title, identity, harness, ...input }: z.infer<typeof handoffToRelayInputSchema>): Promise<EchoHandoffToRelayResponse> {
-    if (!this.archive.relayAvailable()) throw notSupported("未安装支持多身份接力工作台的插件。", { code: "RELAY_NOT_AVAILABLE" });
-    const { echoKey, prompt, messageCount, truncated, sourceSummary } = await this.previewHandoff(input);
+    const method = this.archive.relayImportMethod();
+    if (!method) throw notSupported("未安装支持多身份接力工作台的插件。", { code: "RELAY_NOT_AVAILABLE" });
+    const { preview, sourceHeader, supplement, entries } = await this.prepareHandoff(input);
+    const { echoKey, prompt, messageCount, truncated, sourceSummary } = preview;
     const identityRef = identity ? { identity } : harness ? { harness } : undefined;
-    const cleanTitle = title?.trim() || undefined;
-    const { threadId } = await this.host.callCapability<{ threadId: string }>("groups", RELAY_IMPORT,
-      {
-        workspaceId,
-        title: cleanTitle,
-        ...(sourceSummary ? { sourceSummary } : {}),
-        identityRef,
-        seedText: prompt,
-        sourceEchoKey: echoKey,
-      }, { pluginId: RELAY_PLUGIN });
-    return { workspaceId, threadId, messageCount, truncated };
+    const result = await this.host.callCapability<EchoHandoffToRelayResponse>("groups", method, {
+      workspaceId, title: title?.trim() || undefined, ...(sourceSummary ? { sourceSummary } : {}),
+      identityRef, sourceEchoKey: echoKey,
+      ...(method === RELAY_ENTRIES ? { sourceHeader, ...(supplement && { supplement }), entries, truncated } : { seedText: prompt }),
+    }, { pluginId: RELAY_PLUGIN });
+    return { workspaceId, threadId: result.threadId, messageCount: result.messageCount ?? messageCount, truncated: result.truncated ?? truncated };
   }
 
   async executeHandoff(params: {
