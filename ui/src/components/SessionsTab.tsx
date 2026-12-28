@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { tr } from "@hikoo-core/ai-weaver-ui";
 import {
+  ActionableErrorNotice,
   ActionMenu,
   Button,
   ConfirmDialog,
@@ -30,6 +31,7 @@ import {
   type SessionGenerationGroup,
 } from "../../../src/session-generations.js";
 import {
+  echoesErrorOverrides,
   itemFromSearchHit,
   matchFieldLabel,
   resolveHarnessDisplayName,
@@ -69,6 +71,9 @@ type PendingNavigation =
 export interface SessionsTabProps {
   items: readonly EchoSessionItem[];
   searchHits: readonly EchoSearchHit[] | null;
+  searchLoading?: boolean;
+  searchError?: unknown;
+  onRetrySearch?: () => void;
   warnings: readonly EchoWarning[];
   allTags: readonly string[];
   catalog: EchoCatalogResponse;
@@ -136,6 +141,9 @@ function compareTimestampDesc(a: string, b: string): number {
 export const SessionsTab = memo(function SessionsTab({
   items,
   searchHits,
+  searchLoading = false,
+  searchError = null,
+  onRetrySearch,
   warnings,
   allTags,
   catalog,
@@ -294,7 +302,12 @@ export const SessionsTab = memo(function SessionsTab({
     return map;
   }, [allGroups]);
 
+  const isSearching = Boolean(filterState.query.trim());
+
   const rows = useMemo<SessionCardEntry[]>(() => {
+    if (isSearching && !searchHits) {
+      return [];
+    }
     const activeTags = selectedTagFilterKey ? selectedTagFilterKey.split("\u0000") : [];
     const cutoffMs = timeRangeFilter && TIME_RANGE_MS[timeRangeFilter] ? Date.now() - TIME_RANGE_MS[timeRangeFilter] : 0;
 
@@ -404,7 +417,9 @@ export const SessionsTab = memo(function SessionsTab({
     return sorted;
   }, [
     allGroups,
+    catalog,
     groupByEchoKey,
+    isSearching,
     itemsByKey,
     searchHits,
     selectedTagFilterKey,
@@ -650,7 +665,6 @@ export const SessionsTab = memo(function SessionsTab({
     };
   };
 
-  const isSearching = Boolean(filterState.query.trim());
   const isBackgroundIndexing = Boolean(indexState?.running);
   const warningSignature = buildEchoWarningsSignature(warnings);
   const visibleWarning =
@@ -751,58 +765,71 @@ export const SessionsTab = memo(function SessionsTab({
                 density={density}
                 onOpen={handleOpenCard}
                 card={buildCard}
-                loading={listLoading && rows.length === 0}
-                loadingLabel={t("echoes.sessions.listLoading", "正在读取会话记录…")}
+                loading={(listLoading || (isSearching && searchLoading)) && rows.length === 0}
+                loadingLabel={
+                  isSearching && searchLoading
+                    ? t("echoes.sessions.searchLoading", "正在检索会话…")
+                    : t("echoes.sessions.listLoading", "正在读取会话记录…")
+                }
                 ariaLabel={t("echoes.sessions.listAria", "会话记录列表")}
                 empty={
-                  <EmptyState
-                    inline
-                    text={
-                      isSearching
-                        ? isBackgroundIndexing
-                          ? t(
-                              "echoes.sessions.emptySearchIndexing",
-                              "暂无匹配结果，后台仍在整理历史索引，可稍后再试或更换关键词。",
-                            )
-                          : t(
-                              "echoes.sessions.emptySearch",
-                              "没有命中该关键词的会话，可更换关键词或刷新索引后再试。",
-                            )
-                        : filtersActive
-                          ? t("echoes.sessions.emptyFiltered", "当前筛选条件下暂无匹配会话。")
-                          : t("echoes.sessions.emptyAll", "当前来源范围内暂无会话记录。")
-                    }
-                    actions={
-                      isSearching || filtersActive ? (
-                        <>
-                          {isSearching && !isBackgroundIndexing && (
-                            <Button
-                              size="small"
-                              variant="quiet"
-                              busy={syncingIndex}
-                              disabled={syncingIndex}
-                              onClick={onSyncIndex}
-                            >
-                              {t("echoes.sessions.refreshIndex", "同步搜索索引")}
-                            </Button>
-                          )}
-                          {filtersActive && (
-                            <Button
-                              size="small"
-                              variant="quiet"
-                              onClick={() => onFilterChange(resetFilterState(filterState))}
-                            >
-                              {t("echoes.sessions.resetFilter", "重置筛选")}
-                            </Button>
-                          )}
-                        </>
-                      ) : tier === "mobile" && onOpenSources ? (
-                        <Button size="small" variant="quiet" onClick={onOpenSources}>
-                          {t("echoes.guide.s.handoffActionSources", "设置收集范围")}
-                        </Button>
-                      ) : undefined
-                    }
-                  />
+                  isSearching && Boolean(searchError) ? (
+                    <ActionableErrorNotice
+                      error={searchError}
+                      title={t("echoes.sessions.searchErrTitle", "搜索会话失败")}
+                      overrides={echoesErrorOverrides()}
+                      onRetry={onRetrySearch ?? onRefreshList}
+                    />
+                  ) : (
+                    <EmptyState
+                      inline
+                      text={
+                        isSearching
+                          ? isBackgroundIndexing
+                            ? t(
+                                "echoes.sessions.emptySearchIndexing",
+                                "暂无匹配结果，后台仍在整理历史索引，可稍后再试或更换关键词。",
+                              )
+                            : t(
+                                "echoes.sessions.emptySearch",
+                                "没有命中该关键词的会话，可更换关键词或刷新索引后再试。",
+                              )
+                          : filtersActive
+                            ? t("echoes.sessions.emptyFiltered", "当前筛选条件下暂无匹配会话。")
+                            : t("echoes.sessions.emptyAll", "当前来源范围内暂无会话记录。")
+                      }
+                      actions={
+                        isSearching || filtersActive ? (
+                          <>
+                            {isSearching && !isBackgroundIndexing && (
+                              <Button
+                                size="small"
+                                variant="quiet"
+                                busy={syncingIndex}
+                                disabled={syncingIndex}
+                                onClick={onSyncIndex}
+                              >
+                                {t("echoes.sessions.refreshIndex", "同步搜索索引")}
+                              </Button>
+                            )}
+                            {filtersActive && (
+                              <Button
+                                size="small"
+                                variant="quiet"
+                                onClick={() => onFilterChange(resetFilterState(filterState))}
+                              >
+                                {t("echoes.sessions.resetFilter", "重置筛选")}
+                              </Button>
+                            )}
+                          </>
+                        ) : tier === "mobile" && onOpenSources ? (
+                          <Button size="small" variant="quiet" onClick={onOpenSources}>
+                            {t("echoes.guide.s.handoffActionSources", "设置收集范围")}
+                          </Button>
+                        ) : undefined
+                      }
+                    />
+                  )
                 }
               />
             }

@@ -61,6 +61,8 @@ const ECHOES_MESSAGES: MessageBundle = {
   "echoes.sessions.resetFilter": { "zh-CN": "重置筛选", en: "Reset Filters" },
   "echoes.sessions.emptySearch": { "zh-CN": "没有命中该关键词的会话，可更换关键词或刷新索引后再试。", en: "No sessions matched this query. Try another keyword or refresh the search index." },
   "echoes.sessions.emptySearchIndexing": { "zh-CN": "暂无匹配结果，后台仍在整理历史索引，可稍后再试或更换关键词。", en: "No matches yet. History indexing is still running in the background—try again shortly or use another keyword." },
+  "echoes.sessions.searchLoading": { "zh-CN": "正在检索会话…", en: "Searching sessions…" },
+  "echoes.sessions.searchErrTitle": { "zh-CN": "搜索会话失败", en: "Session search failed" },
   "echoes.sessions.emptyFiltered": { "zh-CN": "当前筛选条件下暂无匹配会话。", en: "No sessions match the current filters." },
   "echoes.sessions.emptyAll": { "zh-CN": "当前来源范围内暂无会话记录。", en: "No session records found in the enabled sources." },
   "echoes.sessions.selectTitle": { "zh-CN": "选择一条会话回看", en: "Select a session to inspect" },
