@@ -23,6 +23,7 @@ import {
   type PageSaveBarDirtySection,
 } from "@hikoo-core/ai-weaver-ui/react";
 import { resolveAssistantRoleLabel } from "../../../src/session-display.js";
+import { requiresOwnerHandoff } from "../handoff-draft.js";
 import {
   echoesErrorOverrides,
   errorText,
@@ -190,7 +191,7 @@ export const SessionDetailPane = memo(function SessionDetailPane({
   }, [assistantLabel, catalog, item.harnessId, item.sourceKind, item.targetId, locale]);
 
   const metaBadgeCount = item.tags.length + (item.note?.trim() ? 1 : 0);
-  const isWorkspaceSession = item.sourceKind === "workspace";
+  const handoffOnly = requiresOwnerHandoff(item);
 
   const dirtySections = useMemo<PageSaveBarDirtySection[]>(() => {
     const list: PageSaveBarDirtySection[] = [];
@@ -249,7 +250,7 @@ export const SessionDetailPane = memo(function SessionDetailPane({
         actions={
           <>
             {!cacheOnly &&
-              (isWorkspaceSession ? (
+              (handoffOnly ? (
                 <Button size="small" variant="primary" data-action="handoff-session" onClick={onOpenHandoff}>
                   {t("echoes.sessions.handoff", "跨身份交接…")}
                 </Button>
@@ -261,21 +262,12 @@ export const SessionDetailPane = memo(function SessionDetailPane({
             <ActionMenu
               ariaLabel={t("echoes.sessions.moreActions", "更多操作")}
               items={[
-                ...(!cacheOnly && !isWorkspaceSession
+                ...(!cacheOnly && !handoffOnly
                   ? [
                       {
                         id: "handoff",
                         label: t("echoes.sessions.handoff", "跨身份交接…"),
                         onSelect: onOpenHandoff,
-                      },
-                    ]
-                  : []),
-                ...(!cacheOnly && isWorkspaceSession
-                  ? [
-                      {
-                        id: "continue",
-                        label: t("echoes.sessions.continue", "延续会话"),
-                        onSelect: onContinue,
                       },
                     ]
                   : []),

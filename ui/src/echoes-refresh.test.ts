@@ -9,6 +9,7 @@ import {
   echoesErrorOverrides,
   errorText,
   formatIndexCorruptWarning,
+  itemFromSearchHit,
   mergeHistoryPage,
   shouldRefreshSelectedSessionHistory,
   sourceKindsForCard,
@@ -16,6 +17,8 @@ import {
   type EchoSearchHit,
   type EchoSessionItem,
 } from "./echoes-types.js";
+import { mergeCarriedHandoffPrompt, requiresOwnerHandoff } from "./handoff-draft.js";
+import { reconcileHandoffPreviewResponse } from "../../src/session-display.js";
 import { t } from "./i18n.js";
 import {
   buildEchoHistoryRequest,
@@ -603,5 +606,40 @@ describe("W19 F6: attached native continue rebinds subsequent meta saves to new 
     const migrated = new Map<string, string>([["nat:codex:1", "rec:r-42"]]);
     assert.equal(resolveEffectiveMetaSaveKey("nat:codex:1", migrated), "rec:r-42");
     assert.equal(resolveEffectiveMetaSaveKey("nat:codex:2", migrated), "nat:codex:2");
+  });
+});
+
+describe("F21-05: relay & foreign-owner records require handoff and preserve user instruction on switch", () => {
+  it("routes relay (even offline without hint) and ownerHandoffRequired hits to handoff while allowing own records", () => {
+    assert.equal(requiresOwnerHandoff({ sourceKind: "relay" }), true);
+    assert.equal(requiresOwnerHandoff({ sourceKind: "workspace" }), true);
+    const foreignHit: EchoSearchHit = {
+      echoKey: "rec:sec-1",
+      sourceKind: "standalone",
+      ownerHandoffRequired: true,
+      targetId: "codex-cli",
+      tags: [],
+      snippet: "secretary turn",
+      matchField: "content",
+    };
+    assert.equal(requiresOwnerHandoff(itemFromSearchHit(foreignHit)), true);
+    assert.equal(requiresOwnerHandoff({ sourceKind: "standalone" }), false);
+    assert.equal(requiresOwnerHandoff({ sourceKind: "native" }), false);
+  });
+
+  it("preserves multi-line carried instruction when merging preview and blocks late preview after manual edit", () => {
+    const instruction = "请继续修复边界用例\n并确认日志输出";
+    const merged = mergeCarriedHandoffPrompt("## 历史摘要\n上一轮已完成排查。", instruction);
+    assert.ok(merged.includes("## 历史摘要"));
+    assert.ok(merged.endsWith(instruction));
+    assert.equal(mergeCarriedHandoffPrompt("", instruction), instruction);
+
+    const lateAfterEdit = reconcileHandoffPreviewResponse(
+      { seq: 1, promptEditRev: 0, cwdEditRev: 0, paramsSig: "12|0|" },
+      { seq: 1, promptEditRev: 1, cwdEditRev: 0, currentCwd: "/ws", paramsSig: "12|0|" },
+      "/ws",
+    );
+    assert.equal(lateAfterEdit.stale, false);
+    assert.equal(lateAfterEdit.applyPrompt, false);
   });
 });

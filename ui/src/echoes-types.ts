@@ -333,6 +333,7 @@ export function itemFromSearchHit(hit: EchoSearchHit): EchoSessionItem {
   return {
     echoKey: hit.echoKey,
     sourceKind: hit.sourceKind,
+    ...(hit.ownerHandoffRequired ? { ownerHandoffRequired: true } : {}),
     ...(recordId ? { recordId } : {}),
     ...(hit.predecessorRecordId ? { predecessorRecordId: hit.predecessorRecordId } : {}),
     ...(hit.workspaceId ? { workspaceId: hit.workspaceId } : {}),
