@@ -100,7 +100,9 @@ import { buildEchoSearchDepsKey, buildEchoSearchRequest } from "./echoes-search-
 import {
   applyLocalEchoMetaUpdate,
   IDLE_ECHO_SEARCH_STATE,
+  resolveAttachedContinueEchoKey,
   resolveEchoSearchView,
+  resolveEffectiveMetaSaveKey,
   type EchoSearchState,
 } from "./echoes-search-state.js";
 import {
@@ -252,6 +254,7 @@ export function EchoesApp() {
   const knowledgeDirtyRef = useRef(false);
   const selfTagEventsRef = useRef<Map<string, number[]>>(new Map());
   const selfMetaEventsRef = useRef<Map<string, number[]>>(new Map());
+  const migratedEchoKeysRef = useRef<Map<string, string>>(new Map());
   const shellVisibleRef = useRef(
     typeof document === "undefined" || document.documentElement.dataset.spViewHidden !== "true",
   );
@@ -1135,42 +1138,43 @@ export function EchoesApp() {
     async (echoKey: string, patch: { tags?: string[]; note?: string }, statusText?: string) => {
       const resolvedStatus = statusText ?? t("echoes.meta.saved", "已保存会话标签/备注。");
       if (!bridge) return;
+      const key = resolveEffectiveMetaSaveKey(echoKey, migratedEchoKeysRef.current);
       const updatesTags = patch.tags !== undefined;
-      if (updatesTags) markSelfToken(selfTagEventsRef.current, echoKey);
-      markSelfToken(selfMetaEventsRef.current, echoKey);
+      if (updatesTags) markSelfToken(selfTagEventsRef.current, key);
+      markSelfToken(selfMetaEventsRef.current, key);
       let res: { echoKey: string; meta: { tags: string[]; note?: string } | null };
       try {
         res = await bridge.invoke<{ echoKey: string; meta: { tags: string[]; note?: string } | null }>(
           "echoes.meta.update",
-          { echoKey, ...patch },
+          { echoKey: key, ...patch },
         );
       } catch (err) {
-        if (updatesTags) consumeSelfToken(selfTagEventsRef.current, echoKey);
-        consumeSelfToken(selfMetaEventsRef.current, echoKey);
+        if (updatesTags) consumeSelfToken(selfTagEventsRef.current, key);
+        consumeSelfToken(selfMetaEventsRef.current, key);
         throw err;
       }
       const nextTags = patch.tags !== undefined ? (res?.meta?.tags ?? patch.tags) : undefined;
       const updatesNote = patch.note !== undefined;
       const nextNote = updatesNote ? (res?.meta?.note ?? undefined) : undefined;
       const localPatch = { updatesNote, note: nextNote, tags: nextTags };
-      // Invalidate any in-flight list/picker/search responses that started before this write,
-      // apply the confirmed meta locally, then run a catch-up refresh so other sessions still converge.
+      // Invalidate stale in-flight loads, apply confirmed meta locally, then run catch-up refresh.
       listSeqRef.current += 1;
       pickerSeqRef.current += 1;
       searchSeqRef.current += 1;
-      const nextItems = applyLocalEchoMetaUpdate(itemsRef.current, echoKey, localPatch);
+      const nextItems = applyLocalEchoMetaUpdate(itemsRef.current, key, localPatch);
       itemsRef.current = nextItems;
       setItems(nextItems);
-      if (retainedSelectedRef.current?.echoKey === echoKey) {
-        retainedSelectedRef.current = applyLocalEchoMetaUpdate([retainedSelectedRef.current], echoKey, localPatch)[0];
+      const retained = retainedSelectedRef.current;
+      if (retained && (retained.echoKey === echoKey || retained.echoKey === key)) {
+        retainedSelectedRef.current = applyLocalEchoMetaUpdate([retained], retained.echoKey, localPatch)[0];
         setRetainedRev((r) => r + 1);
       }
       if (nextTags !== undefined) {
-        setAllTags([...new Set(nextItems.flatMap((item) => item.tags))].sort());
+        setAllTags([...new Set([...nextItems.flatMap((item) => item.tags), ...nextTags])].sort());
       }
-      setPickerSessions((prev) => (prev ? applyLocalEchoMetaUpdate(prev, echoKey, localPatch) : prev));
+      setPickerSessions((prev) => (prev ? applyLocalEchoMetaUpdate(prev, key, localPatch) : prev));
       setSearchState((prev) =>
-        prev.hits ? { ...prev, hits: applyLocalEchoMetaUpdate(prev.hits, echoKey, localPatch) } : prev,
+        prev.hits ? { ...prev, hits: applyLocalEchoMetaUpdate(prev.hits, key, localPatch) } : prev,
       );
       void loadList({ quiet: true });
       if (distillOpenRef.current && surfaceRef.current === "standalone") {
@@ -2136,8 +2140,12 @@ export function EchoesApp() {
               text: notice.text,
               ...(notice.tone === "ok" ? { sound: "stamp" as const } : {}),
             });
+            const migratedKey = resolveAttachedContinueEchoKey(params.echoKey, res);
+            if (migratedKey) {
+              migratedEchoKeysRef.current.set(params.echoKey, migratedKey);
+            }
             if (selectedKeyRef.current === params.echoKey) {
-              const key = res.mode === "attached" && res.recordId ? `rec:${res.recordId}` : params.echoKey;
+              const key = migratedKey ?? params.echoKey;
               const applySwitch = () => {
                 if (key !== params.echoKey && sourceKindFilters.length === 1 && sourceKindFilters[0] === "native") {
                   setFilterState((prev) => ({ ...prev, values: { ...prev.values, sourceKind: [] } }));
@@ -2149,6 +2157,7 @@ export function EchoesApp() {
                 void loadHistory(key);
               };
               if (key !== params.echoKey && noteDirtyRef.current) {
+                void loadList({ quiet: true });
                 setPendingNoteConfirm({
                   text: t("echoes.detail.noteDiscardText", "当前会话的标签或备注修改尚未保存，切换会话后会丢失未保存改动。"),
                   confirmLabel: t("echoes.detail.noteDiscardConfirm", "放弃并切换"),

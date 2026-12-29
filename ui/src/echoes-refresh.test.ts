@@ -35,7 +35,9 @@ import {
   applyLocalEchoMetaUpdate,
   buildEchoSearchCriteriaKey,
   IDLE_ECHO_SEARCH_STATE,
+  resolveAttachedContinueEchoKey,
   resolveEchoSearchView,
+  resolveEffectiveMetaSaveKey,
 } from "./echoes-search-state.js";
 
 function makeHistory(count: number, startId = 1): EchoHistoryResponse {
@@ -572,5 +574,34 @@ describe("W9-10: echoes.search forwards timeRange and sort and re-queries on fil
         limit: 100,
       },
     );
+  });
+});
+
+describe("W19 F6: attached native continue rebinds subsequent meta saves to new rec: key", () => {
+  it("resolves migrated rec: key for started/complete attached continues and leaves resumed/failed unchanged", () => {
+    assert.equal(
+      resolveAttachedContinueEchoKey("nat:codex:1", { started: true, complete: false, mode: "attached", recordId: "r-42" }),
+      "rec:r-42",
+    );
+    assert.equal(
+      resolveAttachedContinueEchoKey("nat:codex:1", { started: false, complete: true, mode: "attached", recordId: "r-42" }),
+      "rec:r-42",
+    );
+    assert.equal(
+      resolveAttachedContinueEchoKey("nat:codex:1", { started: true, complete: true, mode: "resumed", recordId: "r-42" }),
+      null,
+    );
+    assert.equal(
+      resolveAttachedContinueEchoKey("nat:codex:1", { started: false, complete: false, mode: "attached", recordId: "r-42" }),
+      null,
+    );
+    assert.equal(
+      resolveAttachedContinueEchoKey("nat:codex:1", { started: true, complete: false, mode: "attached" }),
+      null,
+    );
+
+    const migrated = new Map<string, string>([["nat:codex:1", "rec:r-42"]]);
+    assert.equal(resolveEffectiveMetaSaveKey("nat:codex:1", migrated), "rec:r-42");
+    assert.equal(resolveEffectiveMetaSaveKey("nat:codex:2", migrated), "nat:codex:2");
   });
 });

@@ -1,4 +1,4 @@
-import type { EchoSearchHit } from "./echoes-types.js";
+import type { EchoContinueResponse, EchoSearchHit } from "./echoes-types.js";
 
 export interface EchoSearchCriteriaInput {
   readonly query: string;
@@ -74,4 +74,23 @@ export function applyLocalEchoMetaUpdate<T extends { echoKey: string; tags: stri
     }
     return next;
   });
+}
+
+export function resolveAttachedContinueEchoKey(
+  paramsEchoKey: string,
+  res: Pick<EchoContinueResponse, "complete" | "started" | "mode" | "recordId">,
+): string | null {
+  if (!(res.complete || res.started)) return null;
+  if (res.mode !== "attached") return null;
+  const recordId = res.recordId?.trim();
+  if (!recordId) return null;
+  const nextKey = `rec:${recordId}`;
+  return nextKey !== paramsEchoKey ? nextKey : null;
+}
+
+export function resolveEffectiveMetaSaveKey(
+  echoKey: string,
+  migratedKeys: ReadonlyMap<string, string>,
+): string {
+  return migratedKeys.get(echoKey) ?? echoKey;
 }
