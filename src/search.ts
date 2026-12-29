@@ -190,6 +190,7 @@ export function rankSearchHits(params: EchoSearchInput & {
       sourceKind: item.sourceKind,
       ...(byKey.has(item.echoKey) && {
         live: true,
+        ...(item.ownerHandoffRequired && { ownerHandoffRequired: true }),
         nativeSessionId: item.nativeSessionId,
         ...(item.harnessId ? { harnessId: item.harnessId } : {}),
         ...(item.cwd ? { cwd: item.cwd } : {}),

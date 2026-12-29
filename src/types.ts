@@ -281,6 +281,7 @@ export interface EchoSourcesStatusResponse {
 
 export interface EchoSearchHit {
   echoKey: string;
+  ownerHandoffRequired?: boolean;
   sourceKind: SourceKind;
   live?: boolean;
   nativeSessionId?: string;
