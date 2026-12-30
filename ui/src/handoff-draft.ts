@@ -5,6 +5,38 @@ import { t } from "./i18n.js";
 
 export type HandoffModalMode = "handoff" | "continue-native" | "continue-standalone" | "relay";
 
+/**
+ * True when an archived record cannot be resumed directly from Echoes and should guide the user
+ * to cross-identity handoff instead: workspace member records, multi-identity relay records
+ * (including offline-cached ones without live owner hints), or any record flagged as owned by
+ * another plugin/owner.
+ */
+export function requiresOwnerHandoff(
+  item: Pick<EchoSessionItem, "sourceKind" | "ownerHandoffRequired">,
+): boolean {
+  return (
+    item.sourceKind === "workspace" ||
+    item.sourceKind === "relay" ||
+    item.ownerHandoffRequired === true
+  );
+}
+
+/**
+ * Combines a generated handoff context excerpt with a user's already-entered instruction when
+ * switching from Continue -> Handoff so the user's instruction is never cleared or overwritten.
+ */
+export function mergeCarriedHandoffPrompt(
+  previewPrompt: string,
+  carriedInstruction: string,
+): string {
+  const carried = carriedInstruction.trim();
+  if (!carried) return previewPrompt;
+  const preview = previewPrompt.trimEnd();
+  if (!preview.trim()) return carriedInstruction;
+  if (preview.includes(carried)) return previewPrompt;
+  return `${preview}\n\n${carriedInstruction.trimStart()}`;
+}
+
 export function buildHandoffTargetOptions(
   catalog: EchoCatalogResponse,
   compatibleTargetId?: string,

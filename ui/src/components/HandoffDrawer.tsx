@@ -44,6 +44,7 @@ import {
   formatHandoffPreviewNotice,
   formatIncompleteFeedback,
   getHandoffDrawerCopy,
+  mergeCarriedHandoffPrompt,
   mergeHandoffWorkspaceOptions,
   parseTargetChoice,
   resolveInitialRelayWorkspaceId,
@@ -142,6 +143,9 @@ export function HandoffDrawer({
   const onPreviewRef = useRef(onPreview);
   onPreviewRef.current = onPreview;
   const lastInitKeyRef = useRef("");
+  const prevContextRef = useRef<{ echoKey: string; mode: HandoffModalMode } | null>(null);
+  const currentPromptRef = useRef("");
+  const carriedInstructionRef = useRef("");
   const previewSeqRef = useRef(0);
   const promptEditRevRef = useRef(0);
   const cwdEditRevRef = useRef(0);
@@ -158,6 +162,7 @@ export function HandoffDrawer({
 
   const currentParamsSig = buildHandoffPreviewParamsSig({ maxTurns, includeTools, note });
   currentCwdRef.current = cwd;
+  currentPromptRef.current = prompt;
   currentParamsSigRef.current = currentParamsSig;
 
   const markPromptEdited = () => {
@@ -199,20 +204,38 @@ export function HandoffDrawer({
   useEffect(() => {
     if (!initKey || !item) {
       lastInitKeyRef.current = "";
+      prevContextRef.current = null;
+      carriedInstructionRef.current = "";
       previewSeqRef.current += 1;
       setPreviewBusy(false);
       return;
     }
     if (lastInitKeyRef.current === initKey) return;
     lastInitKeyRef.current = initKey;
+    const prevCtx = prevContextRef.current;
+    const switchedFromContinueToHandoff = Boolean(
+      prevCtx &&
+        prevCtx.echoKey === item.echoKey &&
+        (prevCtx.mode === "continue-standalone" || prevCtx.mode === "continue-native") &&
+        mode === "handoff",
+    );
+    const carriedInstruction = switchedFromContinueToHandoff ? currentPromptRef.current : "";
+    const hasCarriedInstruction = Boolean(carriedInstruction.trim());
+    const carriedCwd =
+      switchedFromContinueToHandoff && prevCtx?.mode === "continue-native" && currentCwdRef.current.trim()
+        ? currentCwdRef.current
+        : "";
+    prevContextRef.current = { echoKey: item.echoKey, mode };
+    carriedInstructionRef.current = hasCarriedInstruction ? carriedInstruction : "";
+
     previewSeqRef.current += 1;
     promptEditRevRef.current = 0;
     cwdEditRevRef.current = 0;
     generatedPreviewSigRef.current = null;
-    promptCustomizedRef.current = false;
+    promptCustomizedRef.current = hasCarriedInstruction;
     setPreviewBusy(false);
 
-    const initialCwd = item.cwd ?? "";
+    const initialCwd = carriedCwd || (item.cwd ?? "");
     const initialMaxTurns = String(HANDOFF_MAX_TURNS_DEFAULT);
     const initialParamsSig = buildHandoffPreviewParamsSig({
       maxTurns: initialMaxTurns,
@@ -228,7 +251,9 @@ export function HandoffDrawer({
     setNote("");
     const latestCatalog = catalogRef.current;
     setTitle(deriveHandoffDefaultTitle(item, mode, latestCatalog));
-    setPrompt("");
+    const initialPrompt = hasCarriedInstruction ? carriedInstruction : "";
+    currentPromptRef.current = initialPrompt;
+    setPrompt(initialPrompt);
     setSubmitAttempted(false);
     setInlineFeedback(null);
     setLocalWorkspaces([]);
@@ -280,8 +305,12 @@ export function HandoffDrawer({
           }
           if (decision.applyPrompt) {
             generatedPreviewSigRef.current = started.paramsSig;
-            promptCustomizedRef.current = false;
-            setPrompt(res.prompt);
+            const nextPrompt = hasCarriedInstruction
+              ? mergeCarriedHandoffPrompt(res.prompt, carriedInstruction)
+              : res.prompt;
+            promptCustomizedRef.current = hasCarriedInstruction;
+            currentPromptRef.current = nextPrompt;
+            setPrompt(nextPrompt);
             setInlineFeedback({ tone: "info", text: formatHandoffPreviewNotice(res, true) });
           }
         })
@@ -388,8 +417,14 @@ export function HandoffDrawer({
       }
       if (decision.applyPrompt) {
         generatedPreviewSigRef.current = started.paramsSig;
-        promptCustomizedRef.current = false;
-        setPrompt(res.prompt);
+        const carried = carriedInstructionRef.current;
+        const keepCarried = Boolean(carried && currentPromptRef.current.includes(carried.trim()));
+        const nextPrompt = keepCarried
+          ? mergeCarriedHandoffPrompt(res.prompt, carried)
+          : res.prompt;
+        promptCustomizedRef.current = keepCarried;
+        currentPromptRef.current = nextPrompt;
+        setPrompt(nextPrompt);
         setInlineFeedback({ tone: "info", text: formatHandoffPreviewNotice(res, false) });
       }
     } catch (err) {

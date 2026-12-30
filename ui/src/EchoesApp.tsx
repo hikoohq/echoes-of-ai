@@ -49,6 +49,7 @@ import {
 import { CliWorkbench } from "@hikoo-core/ai-weaver-ui/terminal";
 import { EmbeddedDistillDrawer } from "./components/EmbeddedDistillDrawer.js";
 import { HandoffDrawer, type HandoffModalMode } from "./components/HandoffDrawer.js";
+import { requiresOwnerHandoff } from "./handoff-draft.js";
 import { SessionsTab } from "./components/SessionsTab.js";
 import { SourcesTab, sourceKindsForCard, type SourceCardTarget, type SourcesDraft } from "./components/SourcesTab.js";
 import {
@@ -1103,18 +1104,22 @@ export function EchoesApp() {
 
   const handleContinueItem = useCallback(
     (item: EchoSessionItem) => {
-      if (item.sourceKind === "workspace") {
-        toast.push({
-          tone: "warn",
-          title: t("echoes.continue.workspaceTitle", "成员会话需走跨身份交接"),
-          text: t("echoes.continue.workspaceText", "项目组成员会话不支持在历史会话中直接续接，请点击「跨身份交接…」开新会话，或在群聊工作台中继续。"),
-          action: {
-            label: t("echoes.continue.handoffAction", "跨身份交接"),
-            onClick: () => setHandoffModal({ open: true, mode: "handoff", item }),
-          },
-          durationMs: 6000,
-        });
-        selectSession(item.echoKey);
+      if (requiresOwnerHandoff(item)) {
+        if (item.sourceKind === "workspace") {
+          toast.push({
+            tone: "warn",
+            title: t("echoes.continue.workspaceTitle", "成员会话需走跨身份交接"),
+            text: t("echoes.continue.workspaceText", "项目组成员会话不支持在历史会话中直接续接，请点击「跨身份交接…」开新会话，或在群聊工作台中继续。"),
+            action: {
+              label: t("echoes.continue.handoffAction", "跨身份交接"),
+              onClick: () => setHandoffModal({ open: true, mode: "handoff", item }),
+            },
+            durationMs: 6000,
+          });
+          selectSession(item.echoKey);
+          return;
+        }
+        setHandoffModal({ open: true, mode: "handoff", item });
         return;
       }
       setHandoffModal({
