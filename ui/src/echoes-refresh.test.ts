@@ -21,6 +21,7 @@ import {
   isHandoffDraftPreviewStale,
   mergeCarriedHandoffPrompt,
   requiresOwnerHandoff,
+  resolveCarriedHandoffInstruction,
   shouldKeepCarriedHandoffInstruction,
 } from "./handoff-draft.js";
 import { buildHandoffPreviewParamsSig, reconcileHandoffPreviewResponse } from "../../src/session-display.js";
@@ -673,5 +674,45 @@ describe("F21-05: relay & foreign-owner records require handoff and preserve use
     assert.equal(isHandoffDraftPreviewStale({ generatedParamsSig: null, currentParamsSig: nextSig, promptCustomized: false, hasCarriedInstruction: true }), true);
     assert.equal(isHandoffDraftPreviewStale({ generatedParamsSig: nextSig, currentParamsSig: nextSig, promptCustomized: false, hasCarriedInstruction: true }), false);
     assert.equal(isHandoffDraftPreviewStale({ generatedParamsSig: initialSig, currentParamsSig: nextSig, promptCustomized: true, hasCarriedInstruction: true }), false);
+  });
+
+  it("F-12: does not revert edited carried reply ('同意' -> '不同意') on regenerate and handles prefix/deletion boundaries", () => {
+    const prev = i18n.get();
+    try {
+      i18n.set("zh-CN");
+      const preview1 = "以下是来自已有会话的历史上下文摘录：\n\n[助手] 确认执行吗？\n本轮答复：\n历史里的旧文本";
+      const editedReject = `${preview1}\n\n本轮答复：\n不同意`;
+      const editedExtend = `${preview1}\n\n本轮答复：\n同意，但先别改代码`;
+
+      assert.equal(
+        shouldKeepCarriedHandoffInstruction({ carriedInstruction: "同意", currentPrompt: editedReject, promptCustomized: true }),
+        false,
+      );
+      assert.equal(
+        shouldKeepCarriedHandoffInstruction({ carriedInstruction: "同意", currentPrompt: editedExtend, promptCustomized: true }),
+        false,
+      );
+      assert.equal(
+        resolveCarriedHandoffInstruction({
+          carriedInstruction: "同意",
+          currentPrompt: editedReject,
+          promptCustomized: true,
+          lastPreviewPrompt: preview1,
+        }),
+        "不同意",
+      );
+      // Deleting the appended reply must not pick up a matching heading from history text.
+      assert.equal(
+        resolveCarriedHandoffInstruction({
+          carriedInstruction: "同意",
+          currentPrompt: preview1,
+          promptCustomized: true,
+          lastPreviewPrompt: preview1,
+        }),
+        "",
+      );
+    } finally {
+      i18n.set(prev);
+    }
   });
 });

@@ -50,11 +50,39 @@ export function shouldKeepCarriedHandoffInstruction(state: {
   const carried = state.carriedInstruction.trim();
   if (!carried) return false;
   if (!state.promptCustomized) return true;
+  const trimmedPrompt = state.currentPrompt.trim();
+  if (trimmedPrompt === carried) return true;
   const heading = t("echoes.handoff.carriedReplyHeading", "本轮答复：");
   return (
-    state.currentPrompt.includes(`${heading}\n${carried}`) ||
-    state.currentPrompt.trimEnd().endsWith(carried)
+    trimmedPrompt === `${heading}\n${carried}` ||
+    trimmedPrompt.endsWith(`\n${heading}\n${carried}`)
   );
+}
+
+/**
+ * Resolves the carried user reply to re-attach when regenerating a handoff preview.
+ * Preserves edits made directly under the appended reply heading (e.g. changing "同意" to
+ * "不同意") without resurrecting a withdrawn reply or matching substrings inside history.
+ */
+export function resolveCarriedHandoffInstruction(state: {
+  carriedInstruction: string;
+  currentPrompt: string;
+  promptCustomized: boolean;
+  lastPreviewPrompt?: string | null;
+}): string {
+  const carried = state.carriedInstruction.trim();
+  if (!carried) return "";
+  if (!state.promptCustomized) return state.carriedInstruction;
+  const heading = t("echoes.handoff.carriedReplyHeading", "本轮答复：");
+  const basePreview = state.lastPreviewPrompt?.trimEnd();
+  if (basePreview) {
+    const prefix = `${basePreview}\n\n${heading}\n`;
+    if (state.currentPrompt.startsWith(prefix)) {
+      const edited = state.currentPrompt.slice(prefix.length);
+      return edited.trim() ? edited : "";
+    }
+  }
+  return shouldKeepCarriedHandoffInstruction(state) ? state.carriedInstruction : "";
 }
 
 export function isHandoffDraftPreviewStale(state: {

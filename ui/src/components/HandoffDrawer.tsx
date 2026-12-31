@@ -47,9 +47,9 @@ import {
   mergeCarriedHandoffPrompt,
   mergeHandoffWorkspaceOptions,
   parseTargetChoice,
+  resolveCarriedHandoffInstruction,
   resolveInitialRelayWorkspaceId,
   resolveInitialTargetChoice,
-  shouldKeepCarriedHandoffInstruction,
   validateHandoffSessionSubmit,
   type HandoffModalMode,
 } from "../handoff-draft.js";
@@ -147,6 +147,7 @@ export function HandoffDrawer({
   const prevContextRef = useRef<{ echoKey: string; mode: HandoffModalMode } | null>(null);
   const currentPromptRef = useRef("");
   const carriedInstructionRef = useRef("");
+  const lastPreviewPromptRef = useRef<string | null>(null);
   const previewSeqRef = useRef(0);
   const promptEditRevRef = useRef(0);
   const cwdEditRevRef = useRef(0);
@@ -207,6 +208,7 @@ export function HandoffDrawer({
       lastInitKeyRef.current = "";
       prevContextRef.current = null;
       carriedInstructionRef.current = "";
+      lastPreviewPromptRef.current = null;
       previewSeqRef.current += 1;
       setPreviewBusy(false);
       return;
@@ -228,6 +230,7 @@ export function HandoffDrawer({
         : "";
     prevContextRef.current = { echoKey: item.echoKey, mode };
     carriedInstructionRef.current = hasCarriedInstruction ? carriedInstruction : "";
+    lastPreviewPromptRef.current = null;
 
     previewSeqRef.current += 1;
     promptEditRevRef.current = 0;
@@ -306,6 +309,7 @@ export function HandoffDrawer({
           }
           if (decision.applyPrompt) {
             generatedPreviewSigRef.current = started.paramsSig;
+            lastPreviewPromptRef.current = res.prompt;
             const nextPrompt = hasCarriedInstruction
               ? mergeCarriedHandoffPrompt(res.prompt, carriedInstruction)
               : res.prompt;
@@ -418,15 +422,16 @@ export function HandoffDrawer({
       }
       if (decision.applyPrompt) {
         generatedPreviewSigRef.current = started.paramsSig;
-        const carried = carriedInstructionRef.current;
-        const keepCarried = shouldKeepCarriedHandoffInstruction({
-          carriedInstruction: carried,
+        const nextCarried = resolveCarriedHandoffInstruction({
+          carriedInstruction: carriedInstructionRef.current,
           currentPrompt: currentPromptRef.current,
           promptCustomized: promptCustomizedRef.current,
+          lastPreviewPrompt: lastPreviewPromptRef.current,
         });
-        if (!keepCarried) carriedInstructionRef.current = "";
-        const nextPrompt = keepCarried
-          ? mergeCarriedHandoffPrompt(res.prompt, carried)
+        carriedInstructionRef.current = nextCarried;
+        lastPreviewPromptRef.current = res.prompt;
+        const nextPrompt = nextCarried
+          ? mergeCarriedHandoffPrompt(res.prompt, nextCarried)
           : res.prompt;
         promptCustomizedRef.current = false;
         currentPromptRef.current = nextPrompt;
