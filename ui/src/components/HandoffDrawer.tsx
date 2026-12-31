@@ -22,7 +22,6 @@ import type { WorkspaceInspectTargetsResult, WorkspaceTargetMode } from "@hikoo-
 import {
   HANDOFF_MAX_TURNS_DEFAULT,
   buildHandoffPreviewParamsSig,
-  isHandoffPreviewStale,
   parseHandoffMaxTurns,
   reconcileHandoffPreviewResponse,
 } from "../../../src/session-display.js";
@@ -44,11 +43,13 @@ import {
   formatHandoffPreviewNotice,
   formatIncompleteFeedback,
   getHandoffDrawerCopy,
+  isHandoffDraftPreviewStale,
   mergeCarriedHandoffPrompt,
   mergeHandoffWorkspaceOptions,
   parseTargetChoice,
   resolveInitialRelayWorkspaceId,
   resolveInitialTargetChoice,
+  shouldKeepCarriedHandoffInstruction,
   validateHandoffSessionSubmit,
   type HandoffModalMode,
 } from "../handoff-draft.js";
@@ -232,7 +233,7 @@ export function HandoffDrawer({
     promptEditRevRef.current = 0;
     cwdEditRevRef.current = 0;
     generatedPreviewSigRef.current = null;
-    promptCustomizedRef.current = hasCarriedInstruction;
+    promptCustomizedRef.current = false;
     setPreviewBusy(false);
 
     const initialCwd = carriedCwd || (item.cwd ?? "");
@@ -308,7 +309,7 @@ export function HandoffDrawer({
             const nextPrompt = hasCarriedInstruction
               ? mergeCarriedHandoffPrompt(res.prompt, carriedInstruction)
               : res.prompt;
-            promptCustomizedRef.current = hasCarriedInstruction;
+            promptCustomizedRef.current = false;
             currentPromptRef.current = nextPrompt;
             setPrompt(nextPrompt);
             setInlineFeedback({ tone: "info", text: formatHandoffPreviewNotice(res, true) });
@@ -418,11 +419,16 @@ export function HandoffDrawer({
       if (decision.applyPrompt) {
         generatedPreviewSigRef.current = started.paramsSig;
         const carried = carriedInstructionRef.current;
-        const keepCarried = Boolean(carried && currentPromptRef.current.includes(carried.trim()));
+        const keepCarried = shouldKeepCarriedHandoffInstruction({
+          carriedInstruction: carried,
+          currentPrompt: currentPromptRef.current,
+          promptCustomized: promptCustomizedRef.current,
+        });
+        if (!keepCarried) carriedInstructionRef.current = "";
         const nextPrompt = keepCarried
           ? mergeCarriedHandoffPrompt(res.prompt, carried)
           : res.prompt;
-        promptCustomizedRef.current = keepCarried;
+        promptCustomizedRef.current = false;
         currentPromptRef.current = nextPrompt;
         setPrompt(nextPrompt);
         setInlineFeedback({ tone: "info", text: formatHandoffPreviewNotice(res, false) });
@@ -520,6 +526,7 @@ export function HandoffDrawer({
       return;
     }
 
+    if (mode === "handoff" && previewBusy) return;
     const ref = parseTargetChoice(targetChoice);
     const validationErr = validateHandoffSessionSubmit({
       mode,
@@ -528,10 +535,11 @@ export function HandoffDrawer({
       cwd,
       turnsValid: parsedTurns.ok,
       prompt,
-      previewStale: isHandoffPreviewStale({
+      previewStale: isHandoffDraftPreviewStale({
         generatedParamsSig: generatedPreviewSigRef.current,
         currentParamsSig,
         promptCustomized: promptCustomizedRef.current,
+        hasCarriedInstruction: Boolean(carriedInstructionRef.current.trim()),
       }),
     });
     if (validationErr) {
@@ -596,6 +604,7 @@ export function HandoffDrawer({
             size="small"
             variant="primary"
             busy={submitBusy}
+            disabled={mode === "handoff" && previewBusy}
             onClick={() => void handleSubmit()}
           >
             {submitLabel}

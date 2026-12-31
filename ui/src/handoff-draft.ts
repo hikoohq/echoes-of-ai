@@ -1,5 +1,9 @@
 import type { PaperSelectOption, WorkspaceOption } from "@hikoo-core/ai-weaver-ui/react";
-import { extractFirstSentenceSummary, isBareUuidString } from "../../src/session-display.js";
+import {
+  extractFirstSentenceSummary,
+  isBareUuidString,
+  isHandoffPreviewStale,
+} from "../../src/session-display.js";
 import type { EchoCatalogResponse, EchoSessionItem, EchoTurnOutcome } from "./echoes-types.js";
 import { t } from "./i18n.js";
 
@@ -23,7 +27,8 @@ export function requiresOwnerHandoff(
 
 /**
  * Combines a generated handoff context excerpt with a user's already-entered instruction when
- * switching from Continue -> Handoff so the user's instruction is never cleared or overwritten.
+ * switching from Continue -> Handoff so the user's instruction is never cleared or dropped even
+ * when historical transcript text contains the same words.
  */
 export function mergeCarriedHandoffPrompt(
   previewPrompt: string,
@@ -33,8 +38,34 @@ export function mergeCarriedHandoffPrompt(
   if (!carried) return previewPrompt;
   const preview = previewPrompt.trimEnd();
   if (!preview.trim()) return carriedInstruction;
-  if (preview.includes(carried)) return previewPrompt;
-  return `${preview}\n\n${carriedInstruction.trimStart()}`;
+  const heading = t("echoes.handoff.carriedReplyHeading", "本轮答复：");
+  return `${preview}\n\n${heading}\n${carriedInstruction.trimStart()}`;
+}
+
+export function shouldKeepCarriedHandoffInstruction(state: {
+  carriedInstruction: string;
+  currentPrompt: string;
+  promptCustomized: boolean;
+}): boolean {
+  const carried = state.carriedInstruction.trim();
+  if (!carried) return false;
+  if (!state.promptCustomized) return true;
+  const heading = t("echoes.handoff.carriedReplyHeading", "本轮答复：");
+  return (
+    state.currentPrompt.includes(`${heading}\n${carried}`) ||
+    state.currentPrompt.trimEnd().endsWith(carried)
+  );
+}
+
+export function isHandoffDraftPreviewStale(state: {
+  generatedParamsSig: string | null;
+  currentParamsSig: string;
+  promptCustomized: boolean;
+  hasCarriedInstruction?: boolean;
+}): boolean {
+  if (state.promptCustomized) return false;
+  if (!state.generatedParamsSig) return Boolean(state.hasCarriedInstruction);
+  return isHandoffPreviewStale(state);
 }
 
 export function buildHandoffTargetOptions(

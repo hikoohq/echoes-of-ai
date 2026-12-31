@@ -17,8 +17,13 @@ import {
   type EchoSearchHit,
   type EchoSessionItem,
 } from "./echoes-types.js";
-import { mergeCarriedHandoffPrompt, requiresOwnerHandoff } from "./handoff-draft.js";
-import { reconcileHandoffPreviewResponse } from "../../src/session-display.js";
+import {
+  isHandoffDraftPreviewStale,
+  mergeCarriedHandoffPrompt,
+  requiresOwnerHandoff,
+  shouldKeepCarriedHandoffInstruction,
+} from "./handoff-draft.js";
+import { buildHandoffPreviewParamsSig, reconcileHandoffPreviewResponse } from "../../src/session-display.js";
 import { t } from "./i18n.js";
 import {
   buildEchoHistoryRequest,
@@ -641,5 +646,32 @@ describe("F21-05: relay & foreign-owner records require handoff and preserve use
     );
     assert.equal(lateAfterEdit.stale, false);
     assert.equal(lateAfterEdit.applyPrompt, false);
+  });
+
+  it("M-08: preserves carried reply when history repeats it and respects manual deletion on regenerate", () => {
+    const prev = i18n.get();
+    try {
+      const historyPreview = "以下是来自已有会话的历史上下文摘录：\n\n[助手] 你想只读审查还是直接修复？";
+      i18n.set("zh-CN");
+      const mergedZh = mergeCarriedHandoffPrompt(historyPreview, "只读审查");
+      assert.ok(mergedZh.includes("本轮答复：\n只读审查"));
+      assert.equal(shouldKeepCarriedHandoffInstruction({ carriedInstruction: "只读审查", currentPrompt: mergedZh, promptCustomized: false }), true);
+      assert.equal(shouldKeepCarriedHandoffInstruction({ carriedInstruction: "只读审查", currentPrompt: historyPreview, promptCustomized: true }), false);
+
+      i18n.set("en");
+      assert.ok(mergeCarriedHandoffPrompt(historyPreview, "read-only review").includes("Current reply:\nread-only review"));
+    } finally {
+      i18n.set(prev);
+    }
+  });
+
+  it("M-07: flags stale preview after Continue->Handoff auto-merge when params change while keeping real manual edits", () => {
+    const initialSig = buildHandoffPreviewParamsSig({ maxTurns: "12", includeTools: false, note: "" });
+    const nextSig = buildHandoffPreviewParamsSig({ maxTurns: "1", includeTools: false, note: "只读，不改文件" });
+
+    assert.equal(isHandoffDraftPreviewStale({ generatedParamsSig: initialSig, currentParamsSig: nextSig, promptCustomized: false, hasCarriedInstruction: true }), true);
+    assert.equal(isHandoffDraftPreviewStale({ generatedParamsSig: null, currentParamsSig: nextSig, promptCustomized: false, hasCarriedInstruction: true }), true);
+    assert.equal(isHandoffDraftPreviewStale({ generatedParamsSig: nextSig, currentParamsSig: nextSig, promptCustomized: false, hasCarriedInstruction: true }), false);
+    assert.equal(isHandoffDraftPreviewStale({ generatedParamsSig: initialSig, currentParamsSig: nextSig, promptCustomized: true, hasCarriedInstruction: true }), false);
   });
 });

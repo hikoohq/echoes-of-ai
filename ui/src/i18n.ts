@@ -450,6 +450,10 @@ const ECHOES_MESSAGES: MessageBundle = {
     "zh-CN": "摘录参数已变更，请先点击「生成交接预览」更新正文后再提交。",
     en: "Excerpt settings changed. Regenerate the handoff preview before submitting.",
   },
+  "echoes.handoff.carriedReplyHeading": {
+    "zh-CN": "本轮答复：",
+    en: "Current reply:",
+  },
   "echoes.handoff.relayUnavailable": {
     "zh-CN": "当前未启用多身份接力工作台。",
     en: "Multi-identity Relay Workbench is not enabled.",
